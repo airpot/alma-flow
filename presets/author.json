@@ -1,0 +1,13 @@
+{
+  "designer": "magpie:auto/gpt-6.2-sol",
+  "product-manager": "magpie:auto/gpt-6.2-sol",
+  "developer": "magpie:auto/gpt-6.1-terra",
+  "researcher": "magpie:auto/gpt-6.2-sol",
+  "operator": "magpie:auto/gpt-6.1-terra",
+  "planner": "magpie:auto/gpt-6.1-terra",
+  "evaluator": "magpie:auto/gpt-6.1-terra",
+  "product-leader": "magpie:auto/gpt-6.3-astra",
+  "product-designer": "magpie:auto/gpt-6.2-sol",
+  "qa-delivery": "magpie:auto/gpt-6.2-sol",
+  "project-manager": "magpie:auto/gpt-6.2-sol"
+}

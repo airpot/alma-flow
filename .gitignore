@@ -1,0 +1,17 @@
+node_modules/
+*.log
+*.tmp
+*.bak
+*.local
+.env*
+.DS_Store
+.idea/
+.vscode/
+.alma/
+config/.local/
+team-private/
+setup.lock/
+flow-skills.json
+flow-*.json
+*.zip
+coverage/

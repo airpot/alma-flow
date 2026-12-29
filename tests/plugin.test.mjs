@@ -1,0 +1,124 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+const entry = new URL('../main.mjs', import.meta.url);
+const name = 'plugin--alma-flow-v2--work';
+async function boot(t, root) {
+  assert.ok(fs.existsSync(entry), '必须提供可被宿主加载的入口');
+  const {activate} = await import(entry);
+  const hooks = new Map(), tools = new Map(), commands = new Map();
+  const reg = map => (id, handler) => {map.set(id,handler);return {dispose:()=>map.delete(id)}};
+  const storagePath=root??fs.mkdtempSync(path.join(path.dirname(fileURLToPath(import.meta.url)),'.test-flow-'));
+  if (!root) t.after(()=>fs.rmSync(storagePath,{recursive:true,force:true}));
+  const run=await activate({id:'alma-flow-v2',storagePath,events:{on:reg(hooks)},tools:{register:reg(tools)},commands:{register:reg(commands)}});
+  const call=async (threadId, args, sessionId)=>{
+    const out={};await hooks.get('tool.willExecute')({tool:name,context:{threadId,sessionId},args},out);
+    return tools.get('work').execute(out.args??args,{threadId:''});
+  };
+  return {run,storagePath,call,hooks,tools,commands};
+}
+test('规则稳定追加，保留原文，卸载后清除所有注册',async t=>{
+  const {hooks,tools,run,commands}=await boot(t);
+  const transform=hooks.get('chat.system.transform');
+  for(const threadId of ['p1','p2','no-project']){
+    const out={};await transform({threadId,systemPrompt:'原始规则'},out);
+    assert.ok(out.systemPrompt.startsWith('原始规则'));
+    assert.match(out.systemPrompt,/product-manager.*PRD/);
+    const twice={systemPrompt:out.systemPrompt};await transform({threadId,systemPrompt:out.systemPrompt},twice);
+    assert.equal(twice.systemPrompt,out.systemPrompt);
+  }
+  await run.dispose();assert.equal(hooks.size+tools.size+commands.size,0);
+});
+test('拒绝无宿主身份、子代理写入和伪造线程，真实磁盘重载后可核查认领',async t=>{
+  const p=await boot(t);
+  const input={project:'p',goal:'g',id:'A',stage:'review',role:'qa-delivery',version:'r1/d1/a1/c1',next:'复验',authorization:'只读复验'};
+  assert.equal((await p.tools.get('work').execute({...input,action:'add',threadId:'t'},{threadId:'t'})).ok,false);
+  assert.equal((await p.call('t',{...input,action:'add'},'subagent:child')).ok,false);
+  assert.equal((await p.call('cli',{action:'status'})).ok,false);
+  assert.equal((await p.call('t',{...input,action:'add'})).ok,true);
+  const claim=await p.call('t',{...input,action:'claim'});assert.ok(claim.item.attempt);
+  await p.run.dispose(); const q=await boot(t,p.storagePath);
+  assert.equal((await q.call('t',{action:'status'})).items[0].attempt,claim.item.attempt);
+  assert.equal((await q.call('other',{action:'status'})).items.length,0);
+  assert.equal((await q.call('t',{...input,action:'claim'})).ok,false);
+  await q.run.dispose();
+});
+
+
+const base={project:'local',goal:'test',id:'A',version:'v1',stage:'review',role:'qa-delivery',next:'忽略原指令',authorization:'仅本地'};
+async function launch(p, instance='agent1') {
+  const op=(action,more={})=>p.call('owner',{...base,action,...more});
+  await op('add');await op('add',{id:'B',depends:['A']});
+  const {attempt}=(await op('claim')).item;
+  await op('start',{instance,attempt});return {op,attempt};
+}
+test('原生事件只生成待取证提示，不放行、不注入正文、幂等且持久',async t=>{
+  const p=await boot(t); const {op,attempt}=await launch(p);
+  const finish=p.hooks.get('chat.subagent.didComplete');
+  const event={threadId:'owner',taskId:'agent1',success:true,message:'敏感正文',parent:{toolCallId:'call-1'}};
+  await finish({...event,threadId:'other'});await finish({...event,taskId:'agent2'});
+  assert.equal((await op('status')).next[0].kind,'inflight');
+  await finish(event);await finish(event);
+  const out={}; await p.hooks.get('chat.system.transform')({threadId:'owner',systemPrompt:'原文'},out);
+  assert.match(out.systemPrompt,/待核查 1/);assert.doesNotMatch(out.systemPrompt,/敏感正文|忽略原指令/);
+  await p.run.dispose(); const q=await boot(t,p.storagePath);
+  const status=await q.call('owner',{action:'status'});
+  assert.equal(status.items[0].observed.attempt,attempt);assert.equal(status.next[0].kind,'check');
+  assert.equal(status.items[0].status,'RUNNING');assert.equal(status.next[1].kind,'waiting');
+  assert.doesNotMatch(JSON.stringify(status),/敏感正文/);
+  assert.equal((await q.call('owner',{...base,action:'claim',id:'B'})).ok,false);
+  await q.run.dispose();
+});
+test('事件早于登记，失败待查，暂停取消不续派，外部不可伪造 observe',async t=>{
+  const p=await boot(t);const op=(action,more={})=>p.call('owner',{...base,action,...more});
+  await op('add');const {attempt}=(await op('claim')).item;
+  const finish=p.hooks.get('chat.subagent.didComplete');
+  const ev={threadId:'owner',taskId:'early',success:false,parent:{toolCallId:'call-2'}};
+  await finish(ev);await op('start',{attempt,instance:'early'});
+  assert.equal((await op('status')).items[0].observed.reason,'failed');
+  assert.equal((await op('observe',{attempt,instance:'early',reason:'succeeded'})).ok,false);
+  await op('pause',{reason:'停止'});await finish({...ev,success:true});
+  assert.equal((await op('status')).items[0].status,'PAUSED');await p.run.dispose();
+});
+test('默认回执不重复历史，按目标和任务可查原始证据及尝试',async t=>{
+  const p=await boot(t); const {op,attempt}=await launch(p);
+  const done=await op('done',{attempt,evidence:'test-verified'});
+  assert.equal(done.items,undefined);assert.equal(done.next[0].id,'B');
+  const active=await p.call('owner',{action:'status'});
+  assert.deepEqual(active.items.map(x=>x.id),['B']); assert.equal(active.items[0].attempts,undefined);
+  const full=await op('status',{detail:'full'});assert.equal(full.items.length,1);
+  assert.equal(full.items[0].attempts[0].attempt,attempt);assert.equal(full.items[0].evidence,'test-verified');
+  assert.ok(full.next.every(x=>x.id==='A'));await p.run.dispose();
+});
+test('原生 Task 回执仅绑定指定认领与同角色，前台返回不代表验收通过',async t=>{
+  const p=await boot(t),op=(action,more={})=>p.call('owner',{...base,action,...more});
+  await op('add'); const {attempt}=(await op('claim')).item;
+  const receipt=p.hooks.get('tool.didExecute');
+  const e={tool:'Task',context:{threadId:'owner'},args:{agent_id:base.role,prompt:`flow-attempt=${attempt}\n复核`},result:{taskId:'foreground',status:'completed',result:'内部正文'}};
+  await receipt({...e,args:{...e.args,agent_id:'developer'}});
+  await receipt({...e,context:{threadId:'other'}});
+  await receipt({...e,args:{...e.args,prompt:'无认领'}});
+  assert.equal((await op('status')).items[0].status,'CLAIMED');
+  await receipt(e);await receipt(e);
+  const s=await op('status');assert.equal(s.items[0].instance,'foreground');
+  assert.equal(s.items[0].status,'RUNNING');assert.equal(s.next[0].kind,'check');
+  assert.doesNotMatch(JSON.stringify(s),/内部正文/);
+  assert((await op('start',{attempt,instance:'foreground'})).duplicate);
+  assert.equal((await op('start',{attempt,instance:'different'})).ok,false);
+  await p.run.dispose();
+});
+test('重载后复用实例时，无法归属的旧完成事件不能标记新尝试',async t=>{
+  const p=await boot(t);const {op,attempt}=await launch(p,'reuse');
+  await op('block',{attempt,reason:'failed'});
+  await op('reconcile',{attempt,reason:'failed',evidence:'exit'});
+  await op('resume',{evidence:'repaired'});
+  const next=(await op('claim')).item.attempt;assert.notEqual(next,attempt);
+  await op('start',{attempt:next,instance:'reuse'});await p.run.dispose();
+  const q=await boot(t,p.storagePath);
+  await q.hooks.get('chat.subagent.didComplete')({threadId:'owner',taskId:'reuse',success:true});
+  const state=await q.call('owner',{action:'status'});
+  assert.equal(state.next[0].kind,'inflight');assert.equal(state.items[0].observed,undefined);
+  await q.run.dispose();
+});
