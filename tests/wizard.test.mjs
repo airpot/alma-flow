@@ -53,3 +53,49 @@ test('author model mapping is all or nothing, missing provider never installed',
   assert.deepEqual(modelMap(roles,'inherit',[],saved),{});
   assert.deepEqual(modelMap(roles,'author',['a:x','a:y'],saved),saved);
 });
+
+
+test('cross-model preset assigns all eleven roles and reasoning efforts',async()=>{
+  let preset;
+  try{preset=JSON.parse(await readFile(join(root,'presets','cross.json'),'utf8'))}catch(error){if(error.code!=='ENOENT')throw error}
+  assert.ok(preset,'cross-model preset is missing');
+  const expected={
+    'project-manager':['deepseek-v4.1-flash','high'],researcher:['deepseek-v4.1-flash','high'],operator:['deepseek-v4.1-flash','high'],
+    'qa-delivery':['deepseek-v4.1-flash','high'],evaluator:['deepseek-v4.1-flash','high'],
+    planner:['gpt-6.2-sol','high'],'product-designer':['gpt-6.2-sol','high'],'product-manager':['gpt-6.2-sol','high'],
+    designer:['gpt-6.2-sol','medium'],developer:['gpt-6.1-terra','high'],'product-leader':['gpt-6.3-astra','high']
+  };
+  assert.deepEqual(preset,Object.fromEntries(Object.entries(expected).map(([id,[model,reasoningEffort]])=>[id,{model:'magpie:auto/'+model,reasoningEffort}])));
+});
+
+async function crossFixture(t,edit=()=>{}){
+  const x=await mock(t);const preset=JSON.parse(await readFile(join(root,'presets','cross.json'),'utf8'));
+  const data=[...new Set(Object.values(preset).map(x=>x.model))].map(m=>{
+    const [providerId,id]=m.split(':');return {providerId,id,capabilities:{reasoning:true,functionCalling:true,reasoningLevels:id.includes('flash')?['low','high','max']:['medium','high']}};
+  });
+  const shown=[];const pick=x.ctx.ui.showQuickPick;
+  x.ctx.ui.showQuickPick=async items=>{shown.push(items.map(x=>x.value));return pick(items)};
+  const sub=mountSetup(x.ctx,async(route,...rest)=>{
+    if(route!=='models')return x.api(route,...rest);
+    edit(data);return {data};
+  });t.after(()=>sub.dispose());
+  return {...x,preset,shown,data,run:(...a)=>{x.answers.push(...a);return x.commands.setup()}};
+}
+test('cross preset applies all model and effort pairs and restores originals',async t=>{
+  const x=await crossFixture(t);const before=structuredClone(x.state.agents);
+  assert((await x.run('replace','cross',false)).cancelled);assert.deepEqual(x.state.agents,before);
+  assert((await x.run('replace','cross',true)).ok);assert.equal(x.state.agents.profiles.length,11);
+  for(const {id,model,reasoningEffort} of x.state.agents.profiles)assert.deepEqual({model,reasoningEffort},x.preset[id]);
+  assert((await x.run('restore',true)).ok);assert.deepEqual(x.state.agents,before);
+});
+test('cross preset unavailable when route, tools or effort is missing',async t=>{
+  for(const edit of [a=>a.pop(),a=>a[0].capabilities.functionCalling=false,a=>a[0].capabilities.reasoningLevels=['low']]){
+    const x=await crossFixture(t,edit);await x.run('replace');assert.equal(x.shown[1].includes('cross'),false);assert(!x.calls.some(([,method])=>method==='PUT'));
+  }
+});
+test('cross preset blocks partial merge and rechecks availability after confirmation',async t=>{
+  const x=await crossFixture(t);x.state.agents.profiles.push({id:'qa-delivery',prompt:'custom'});
+  const result=await x.run('merge','cross');assert.equal(result.ok,false);assert(x.shown[1].includes('cross'));assert.equal(x.state.agents.profiles.length,1);
+  x.ctx.ui.showConfirmDialog=async()=>{x.data.pop();return true};
+  assert(!(await x.run('replace','cross')).ok);assert(!x.calls.some(([,method])=>method==='PUT'));
+});

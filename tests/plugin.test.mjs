@@ -26,6 +26,10 @@ test('规则稳定追加，保留原文，卸载后清除所有注册',async t=>
     const out={};await transform({threadId,systemPrompt:'原始规则'},out);
     assert.ok(out.systemPrompt.startsWith('原始规则'));
     assert.match(out.systemPrompt,/product-manager.*PRD/);
+    assert.ok(out.systemPrompt.includes('自测不能代替验收'));
+    assert.ok(out.systemPrompt.includes('独立复核')&&out.systemPrompt.includes('新实例'));
+    assert.ok(out.systemPrompt.includes('分歧未解决不得签收'));
+    assert.ok(out.systemPrompt.includes('gpt-6.2-sol')&&out.systemPrompt.includes('deepseek-v4.1-flash'));
     const twice={systemPrompt:out.systemPrompt};await transform({threadId,systemPrompt:out.systemPrompt},twice);
     assert.equal(twice.systemPrompt,out.systemPrompt);
   }
@@ -121,4 +125,37 @@ test('重载后复用实例时，无法归属的旧完成事件不能标记新�
   const state=await q.call('owner',{action:'status'});
   assert.equal(state.next[0].kind,'inflight');assert.equal(state.items[0].observed,undefined);
   await q.run.dispose();
+});
+
+test('无工作台时可派单，拒绝原因只回传原主线程且成功派单后清除',async t=>{
+  const {hooks,call}=await boot(t);
+  const owner='dispatch-owner';
+  const before=async (args,threadId=owner)=>{const out={};await hooks.get('tool.willExecute')({tool:'Task',context:{threadId},args},out);return out.cancel===true};
+  const query=(action='board',threadId=owner)=>call(threadId,{action});
+  assert.equal(await before({prompt:'普通任务'}),false);
+  assert.equal((await query()).dispatchIssue,undefined);
+  const def={project:'p',goal:'g',id:'D',role:'developer',version:'v1',authorization:'test',next:'private-text',stage:'开发'};
+  assert((await call(owner,{action:'add',...def})).ok);
+  const {attempt}=(await call(owner,{action:'claim',...def})).item;
+  const task={agent_id:'developer',prompt:'flow-attempt='+attempt+'\nprivate-text'};
+  assert(await before({...task,agent_id:'researcher'}));
+  const issue=(await query('status')).dispatchIssue;
+  assert.equal(issue?.code,'role_mismatch');assert.doesNotMatch(JSON.stringify(issue),new RegExp(attempt+'|private-text|dispatch-owner'));
+  assert.equal((await query('board','another')).dispatchIssue,undefined);
+  assert.equal(await before(task),false);assert.equal((await query()).dispatchIssue,undefined);
+  assert(await before(task));assert.equal((await query()).dispatchIssue.code,'already_dispatched');
+  const prompt={};await hooks.get('chat.system.transform')({threadId:owner,systemPrompt:'base'},prompt);
+  assert.match(prompt.systemPrompt,/无需连接工作台/);
+  assert.equal((await query()).rows[0].status,'DISPATCHED');
+});
+test('无效标记、未认领和暂停分别说明，不能通过连接或普通查询放行',async t=>{
+  const {hooks,call}=await boot(t);const owner='flow-owner';
+  const reject=async(prompt,code)=>{const out={};await hooks.get('tool.willExecute')({tool:'Task',args:{agent_id:'developer',prompt},context:{threadId:owner}},out);assert(out.cancel);assert.equal((await call(owner,{action:'board'})).dispatchIssue?.code,code)};
+  await reject('flow-attempt=invalid','invalid_attempt');
+  await reject('flow-attempt='+crypto.randomUUID(),'claim_not_found');
+  const b={project:'p',goal:'g',id:'D',version:'v1'};
+  await call(owner,{...b,action:'add',role:'developer',authorization:'fixture',stage:'实施',next:'check'});
+  const a=(await call(owner,{...b,action:'claim'})).item.attempt;
+  await call(owner,{...b,action:'pause',reason:'requested'});
+  await reject('flow-attempt='+a,'paused');
 });

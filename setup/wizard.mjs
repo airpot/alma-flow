@@ -7,6 +7,15 @@ import {manageSkills} from './skills.mjs';
 const load=path=>JSON.parse(readFileSync(new URL('../'+path,import.meta.url),'utf8'));
 const profiles=load('agents/profiles.json');
 const authors=load('presets/author.json');
+const cross=load('presets/cross.json');
+const crossAvailable=rows=>profiles.every(({id})=>{
+  const target=cross[id];
+  return target&&rows.some(m=>{
+    const c=m.capabilities;
+    return m.providerId+':'+m.id===target.model&&c?.functionCalling===true&&c.imageOutput!==true&&
+      c.reasoning===true&&Array.isArray(c.reasoningLevels)&&c.reasoningLevels.includes(target.reasoningEffort);
+  });
+});
 const name='Alma Flow';
 const option=(value,label,description)=>({value,label,description});
 const channel=Number(process.env.API_SERVER_PORT||process.env.ALMA_PORT||23001);
@@ -28,10 +37,7 @@ export function modelMap(roles,selection,available,author=authors){
     return [r.id,model];
   }));
 }
-const modelIDs=async api=>{
-  const res=await api('models');
-  return [...new Set((res?.data??[]).filter(m=>m.providerId&&m.id&&m.capabilities?.functionCalling!==false&&m.capabilities?.imageOutput!==true).map(m=>m.providerId+':'+m.id))];
-};
+const modelIDs=rows=>[...new Set(rows.filter(m=>m.providerId&&m.id&&m.capabilities?.functionCalling!==false&&m.capabilities?.imageOutput!==true).map(m=>m.providerId+':'+m.id))];
 const icon='<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M4 7h4m4 0h8M4 17h9m4 0h3"/><circle cx="10" cy="7" r="2"/><circle cx="15" cy="17" r="2"/></svg>';
 export function mountSetup(context,api=local){
   let busy=false,stopped=false;
@@ -48,11 +54,12 @@ export function mountSetup(context,api=local){
   const note=(message,type='info')=>{if(!stopped)ui?.showNotification?.(message,{type,duration:8000})};
   const cancelled={ok:false,cancelled:true};
   async function diagnose(){
-    const [agents,available,status]=await Promise.all([read(),modelIDs(api),manager.status()]);
+    const [agents,res,status]=await Promise.all([read(),api('models'),manager.status()]);
+    const available=modelIDs(res?.data??[]);
     const team=profiles.map(p=>agents.profiles.find(x=>x.id===p.id));
     return {ok:true,enabled:!!(agents.enabled&&agents.subagents&&agents.allowSubagentDelegation),roles:team.filter(p=>p?.enabled).length,
       available:available.length,unavailable:team.filter(p=>p?.model&&!available.includes(p.model)).length,
-      authorAvailable:profiles.every(r=>available.includes(authors[r.id])),...status};
+      crossAvailable:crossAvailable(res?.data??[]),authorAvailable:profiles.every(r=>available.includes(authors[r.id])),...status};
   }
   async function exclusive(run){
     const dir=join(storagePath,'setup.lock');
@@ -61,12 +68,15 @@ export function mountSetup(context,api=local){
     try{if(stopped)return cancelled;return await run()}finally{await rmdir(dir)}
   }
   async function chooseModels(){
-    const available=await modelIDs(api);
+    const rows=(await api('models'))?.data??[],available=modelIDs(rows);
     const choices=[option('inherit','沿用本机模型','保留已有绑定，新角色继承宿主默认设置')];
+    if(crossAvailable(rows))choices.push(option('cross','跨模型交叉验收','Terra 开发，Flash 验收，关键项另派 Sol 复核'));
     if(profiles.every(r=>available.includes(authors[r.id])))choices.push(option('author','沿用作者方案','所有模型均已在本机启用'));
     if(available.length)choices.push(option('one','统一模型'),option('balanced','均衡分组','分别指定通用、开发、决策和验收模型'),option('quality','质量优先','逐个角色指定'),option('economy','经济分组','分别指定轻量和关键任务模型'));
     const selection=await pick(available.length?'选择模型分配方案':'未发现可用模型，请稍后在 Alma 配置',choices);
     if(!selection||stopped)return;
+    if(!choices.some(c=>c.value===selection))return;
+    if(selection==='cross')return {cross:true,models:Object.fromEntries(profiles.map(({id})=>[id,cross[id].model]))};
     if(['author','inherit'].includes(selection))return modelMap(profiles,selection,available);
     const assignments={},byGroup=new Map();
     for(const role of profiles){
@@ -115,16 +125,27 @@ export function mountSetup(context,api=local){
       note(result.written?'角色已恢复，请新建对话。':'无需要恢复的变更。');return {ok:true,...result};
     }
     if(!['merge','replace'].includes(action))return cancelled;
-    const models=await chooseModels();if(!models||stopped)return cancelled;
+    const chosen=await chooseModels();if(!chosen||stopped)return cancelled;
+    const useCross=chosen.cross===true;
+    const team=useCross?profiles.map(p=>({...p,reasoningEffort:cross[p.id].reasoningEffort})):profiles;
+    const models=useCross?chosen.models:chosen;
     const options={mode:action,models};
-    const preview=await exclusive(()=>manager.preview(profiles,options));
+    const preview=await exclusive(()=>manager.preview(team,options));
+    if(useCross&&preview.conflicts.length){
+      note('有同名本地角色，未应用跨模型方案。请先核对，再选择「应用标准团队」。','warning');
+      return {ok:false,conflicts:preview.conflicts};
+    }
     const list=ids=>ids.join('、')||'无';
     const message=[`将启用智能体、子任务和角色委派。${action==='replace'?'同名角色将采用标准职责和提示词。':''}`,
       `新增或更新 ${list(preview.changes)}`,`保留本地角色 ${list(preview.conflicts)}`,
+      ...(useCross?['跨模型交叉验收 · 交互设计 Medium，其余 High。',...team.map(p=>p.id+' → '+models[p.id].split('/').at(-1)+' · '+p.reasoningEffort)]:[]),
       Object.keys(models).length?'指定模型 '+[...new Set(Object.values(models))].join('、'):'保留本机模型设置。',
       '仅修改 agents，先在本机备份并回读。请勿同时编辑设置。'].join('\n');
     if(!await confirm(message,'备份并应用'))return cancelled;
-    const result=await exclusive(()=>manager.apply(profiles,options,preview.expected));
+    const result=await exclusive(async()=>{
+      if(useCross&&!crossAvailable((await api('models'))?.data??[]))throw Error('Model unavailable');
+      return manager.apply(team,options,preview.expected);
+    });
     note(`已核对 ${result.changes.length} 个变更，保留 ${result.conflicts.length} 个同名角色。需要技能时请再次打开设置，完成后新建对话。`,'success');
     return {ok:true,...result};
   }

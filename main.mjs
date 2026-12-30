@@ -6,7 +6,7 @@ import { createLedger } from './ledger.mjs?v=2.6.0';
 import { routeContext, summarizeEvidence } from './context.mjs?v=2.4.0';
 import { recoverOutput } from './relay.mjs?v=2.4.0';
 import { createReminder } from './reminder.mjs?v=2.4.0';
-import { makeDesktop, panelFields, panelActions } from './desktop.mjs?v=2.6.0';
+import { makeDesktop, panelFields, panelActions } from './desktop.mjs?v=2.6.0-dispatch1';
 import { mountSetup } from './setup/wizard.mjs?v=3.0.0';
 
 const marker = '[Alma flow v3.0]';
@@ -14,7 +14,9 @@ const toolName = 'plugin--alma-flow-v2--work';
 const rules = `${marker} 仅用于软件开发协作，沿用用户授权、项目规则和原有角色分工。以下细化初步需求入口。只讨论、审阅、写文档或做原型时止于用户目标，不自行实施。小修从简。
 仅在软件开发协作中使用团队。缺少工作角色时，提示用户从工具栏「设置与维护」初始化，不冒用角色。正式分阶段规划和阶段验收仅在用户明确要求时使用 planner 与 evaluator。按任务需要选用 flow 系列技能。
 新功能、跨文件、架构及多角色任务由主对话先派 project-manager 盘点已有成果、选入口和列出全部独立可派项。初步想法先交 product-manager 负责详细 PRD 正文、版本和修订。G1 核实用户、问题、范围与业务依据，区分事实和假设。并行调查，关键取舍在授权内交 product-leader，只有必要的业务决定才找用户。G2 由 product-designer 和 qa-delivery 独立评审可行性和可验证性，退回原作者修订复核。按需并行交互原型与技术设计，由 product-designer 整合定稿。G3 由统筹逐范围核对 PRD、设计、验收样例、风险、基线、分支、工作树和写入边界，主对话核实授权后派 developer，自测后交独立 QA 对实际版本验收。复用有效证据，已完成阶段不重做。
+跨模型交叉验收（developer 为 gpt-6.1-terra、qa-delivery 为 deepseek-v4.1-flash 时适用）：自测不能代替验收。普通开发由 qa-delivery 新实例独立验收，主控核实原件。核心业务计算、数据权限、数据库变更、并发、迁移、状态恢复及生产发布，另派未参与实施的 gpt-6.2-sol 高推理角色新实例只读独立复核。两方先各自根据同版需求、验收条件和候选制定检查并取证，不提供彼此结论，随后对照开发自测及未覆盖项。不得改受测代码。核对实际模型、版本和双方原件，缺任一证据或分歧未解决不得签收，返工后同版再验；交付另核授权。
 产品需求按项目分配稳定编号，先查 portfolio list 复用原编号。标题用业务能力名称，排版和操作细节归验收条件，缺陷关联原需求，咨询和内部任务不计。用 requirement 登记同目标独立验收条件和必需实施项 depends，再用 portfolio define 将条件归入模块与需求。核实同版独立 QA 原件逐条通过后才 signoff，变更须复验。范围未确认不报百分比，交付另核授权终点和凭据。导入须本人确认。
+工作台仅用于可视化。派单、回收、status、board、overview 均无需连接工作台。Task 被钩子取消时先查当前主对话的 board 或 status，核对 dispatchIssue、认领编号、角色和原执行实例。没有对应诊断时原因未明，禁止据此要求配对、伪造认领或盲目重派。
 仅主对话正式派单。授权多步开发先查 ${toolName} 的 status，保留项目原台账。先 add、claim，Task 的 prompt 首行写 flow-attempt=实际认领编号，带可读原件。不同工作项使用新实例，只有原工作项可 resume 已登记的旧实例。若回执后仍为 CLAIMED 或 DISPATCHED，先核对角色、版本和真实 taskId，再补 start。身份缺失回项目台账单主控。查进度用 board。关键交接用 checkpoint，未决写入用 unknown。版本变更后核对授权再 authorize。每次回执、失败、解锁或到期核对 next，及时并行派出授权内的独立 ready 项。check 必须取原件核实再 done。长短分开，指定回收人，有独立工作时长任务用后台执行。等待前先处理 ready/check，board 的 relay.waitMs 是本轮原生 TaskOutput/BashOutput 阻塞等待建议上限，超时复查其他任务，禁止只等最慢一项。等待不代表停工。进度问询后继续。缺陷回开发，业务回需求，设计回设计，环境另派。中断先查原进程和目标，未知不得重放，暂停取消优先。分别核实推送、PR、合并与上线授权和结果。
 只在核实服务会话、主机及工作树归属后使用辅助上下文工具。否则原生读取并限制输出。大日志在目标环境按类别汇总，summary 只接收脱敏计数和引用。按项目写入授权将通过评审的需求、设计、决定和验收原文归档到项目已有文档位置，保留版本、来源和实测文件指纹；无依据不编造、只读任务不写。接手先核实旧主控及工作树，不抢占。交接直传关键约束，QA 另核原件、候选与未覆盖项。开发进度优先由用户点击状态栏和「连接当前对话」。仅当用户明确提供当前窗口编号请求手动连接开发进度时调用 work connect(view)。看历史用 overview，操作申请用 requests，必须经主控核实用户意图和原实例。移交和导入必须由用户本人确认，禁止自行发送确认句。`;
 
@@ -257,21 +259,48 @@ export async function activate(context) {
       }
     } catch { count.errors++;out.systemPrompt+='\n任务记录读取异常，先核查原实例再决定是否派发。'; }
   };
+  // Alma returns a generic cancellation error. Keep a short, thread-local explanation only.
+  const rejected=new Map();
+  function withIssue(owner,result){
+    const issue=rejected.get(owner);
+    if(!issue)return result;
+    if(Date.now()-issue.at>=300000){rejected.delete(owner);return result}
+    return {...result,dispatchIssue:issue};
+  }
   const before=async(input,out)=>{
     const ctx=input.context;
     if(input.tool==='Task'){
       const task=out.args??input.args;
       if(typeof task?.prompt!=='string'||!task.prompt.startsWith('flow-attempt='))return;
       const attempt=attemptOf(task);
-      if(disposed||!attempt||!isMain(ctx)||!task.agent_id){out.cancel=true;return;}
+      if(disposed||!isMain(ctx)){out.cancel=true;return;}
+      const owner=ctx.threadId;
+      const deny=(code,message)=>{
+        out.cancel=true;
+        if(disposed)return;
+        rejected.delete(owner);
+        if(rejected.size>=128)rejected.delete(rejected.keys().next().value);
+        rejected.set(owner,{code,message,at:Date.now()});
+      };
+      if(!attempt)return deny('invalid_attempt','首行应使用 claim 返回的完整 flow-attempt 编号。');
+      if(!task.agent_id)return deny('missing_role','请使用认领工作项的 agent_id。');
       try {
-        const state=await ledger(ctx.threadId,{action:'status'});
-        const item=state.items?.find(i=>i.attempt===attempt&&i.role===task.agent_id&&i.status==='CLAIMED');
-        if(disposed||!item||(task.resume&&!canResume(item,task.resume))){out.cancel=true;return;}
+        const state=await ledger(owner,{action:'status'});
+        if(disposed||!state.ok)return deny('ledger_unavailable','台账暂不可读，请核查存储及在途操作。');
+        const item=state.items.find(i=>i.attempt===attempt);
+        if(!item)return deny('claim_not_found','当前主对话中无此有效认领，请核对原线程和最新 claim 回执。');
+        if(item.role!==task.agent_id)return deny('role_mismatch','agent_id 与认领角色不一致，请核对原工作项。');
+        if(item.status==='PAUSED')return deny('paused','任务已暂停，等待明确恢复。');
+        if(item.status==='CANCELLED')return deny('cancelled','任务已取消，禁止继续派发。');
+        if(item.attemptInvalidated||item.attempts?.find(a=>a.attempt===attempt)?.version!==item.version)return deny('stale_attempt','认领已失效，请核对版本和原实例。');
+        if(['DISPATCHED','RUNNING','DONE'].includes(item.status))return deny('already_dispatched','已经派发或完成，请核查原实例，禁止重派。');
+        if(item.status!=='CLAIMED')return deny('not_claimed','当前状态不可派发，先核对原工作项和回执。');
+        if(task.resume&&!canResume(item,task.resume))return deny('invalid_resume','只能恢复同一工作项已登记的历史实例。');
         const {project,goal,id,version,role}=item;
-        const result=await ledger(ctx.threadId,{project,goal,id,version,role,attempt,action:'dispatch'});
-        if(!result.ok||disposed)out.cancel=true;
-      } catch {count.errors++;out.cancel=true;}
+        const result=await ledger(owner,{project,goal,id,version,role,attempt,action:'dispatch'});
+        if(!result.ok||disposed)return deny('dispatch_rejected','派单未确认，请回查授权、版本、资源锁及并发派发记录。');
+        rejected.delete(owner);
+      } catch {count.errors++;return deny('dispatch_error','派单状态未确认，请回查原实例和台账。');}
       return;
     }
     if (disposed||![toolName,'alma-flow-v2.work'].includes(input.tool)||!isMain(ctx)) return;
@@ -284,7 +313,7 @@ export async function activate(context) {
     count.calls++;
     if(Object.keys(args).some(k=>!Object.hasOwn(parameters.properties,k)))return {ok:false,error:'未知字段'};
     if(panelActions.includes(args.action)){
-      try{return await desktop.action(owner,args)}catch{count.errors++;return {ok:false,error:'当前视图或项目无法核实，已停止本次操作'}}
+      try{return await desktop.action(owner,args)}catch{count.errors++;return {ok:false,error:'操作未确认，请核对查询参数、目标归属和台账状态。派单无需连接工作台。'}}
     }
     if (!actions.includes(args.action) || Object.entries(args).some(([k,v])=>!['binding','report','depends'].includes(k) && typeof v!=='string')) return {ok:false,error:'检查操作及字段类型'};
     if(args.action==='summary'){const summary=summarizeEvidence(args.report);return {ok:summary.valid,summary};}
@@ -293,7 +322,7 @@ export async function activate(context) {
     if (['add','requirement','signoff'].includes(args.action) && !args.authorization?.trim()) return {ok:false,error:'按实际授权填写 authorization'};
     if (args.detail && !['active','full'].includes(args.detail))return {ok:false,error:'detail 仅支持 active 或 full'};
     try {
-      if(args.action==='board')return board(await ledger(owner,{...args,action:'status'}),args);
+      if(args.action==='board')return withIssue(owner,board(await ledger(owner,{...args,action:'status'}),args));
       let result=await ledger(owner,args);
       if(args.action==='requirement'||args.action==='signoff')return result;
       if(result.ok)desktop.after(owner,args);
@@ -301,7 +330,7 @@ export async function activate(context) {
         const notice=await tracker.started(owner,{project:args.project,goal:args.goal,...result.item});
         if(notice?.ok)result=notice;
       }
-      return concise(result,args);
+      return args.action==='status'?withIssue(owner,concise(result,args)):concise(result,args);
     }catch {count.errors++;return {ok:false,error:'持久化读写异常，请核实记录，勿重复派发'};}
   };
   const subscriptions=[
@@ -310,7 +339,7 @@ export async function activate(context) {
     context.events.on('tool.didExecute',afterTask),
     context.events.on('chat.subagent.didComplete',async event=>{if(!disposed)try{await tracker.finish(event);await desktop.onReply(event);}catch{count.errors++;}}),
     context.tools.register('work',{
-      description:'主对话台账。portfolio 必填 project、goal、op。list 查产品清单，define 带 uid/module/title/revision/checks（同目标验收条件 id 与 label）及 authorization；scope 需已确认 ids、label、evidence；deliver 另需实际凭据。preview/import 使用 plan，真实导入须本人确认。requirement 以 project/goal/id/version、title、criteria、depends 和 authorization 登记独立需求，改版带 previousVersion。签收 signoff 另带 qaId、QA attempt、evidence 和 authorization。connect 用本人提供的窗口编号 view 配对。overview 查本线程历史。requests 查申请。project 按项目汇总。preview 只读检查 manifest；import、offer、accept 需用户本人另行确认。arm 需可信费用上限。board 返回本线程优先级、待核查及原生等待建议 relay.waitMs；status 默认活动项，detail=full 含历史；summary 仅归纳脱敏报告。变更带 project/goal/id/version。add 需 role/stage/next/authorization，按依赖顺序登记。claim 后标记派单，start 带 instance，执行回执带 attempt。checkpoint 可带 next 和短证据。done 需 evidence。wait 需 reason/next/checkAt，unknown 或 block 需 reason/next，reconcile 需 reason/evidence/next。版本变更后复核再 authorize。禁止保存密钥与正文。',
+      description:'主对话台账。派单与台账查询无需面板配对。Task 被取消可查 board/status 的 dispatchIssue（本线程最近五分钟内的拒因）。portfolio 必填 project、goal、op。list 查产品清单，define 带 uid/module/title/revision/checks（同目标验收条件 id 与 label）及 authorization；scope 需已确认 ids、label、evidence；deliver 另需实际凭据。preview/import 使用 plan，真实导入须本人确认。requirement 以 project/goal/id/version、title、criteria、depends 和 authorization 登记独立需求，改版带 previousVersion。签收 signoff 另带 qaId、QA attempt、evidence 和 authorization。connect 用本人提供的窗口编号 view 配对。overview 查本线程历史。requests 查申请。project 按项目汇总。preview 只读检查 manifest；import、offer、accept 需用户本人另行确认。arm 需可信费用上限。board 返回本线程优先级、待核查及原生等待建议 relay.waitMs；status 默认活动项，detail=full 含历史；summary 仅归纳脱敏报告。变更带 project/goal/id/version。add 需 role/stage/next/authorization，按依赖顺序登记。claim 后标记派单，start 带 instance，执行回执带 attempt。checkpoint 可带 next 和短证据。done 需 evidence。wait 需 reason/next/checkAt，unknown 或 block 需 reason/next，reconcile 需 reason/evidence/next。版本变更后复核再 authorize。禁止保存密钥与正文。',
       parameters,execute
     }),
     context.commands.register('health',()=>({version:'3.0.0',...count}))
@@ -320,7 +349,7 @@ export async function activate(context) {
   try{count.entry=desktop.mount()}catch{count.entry=false;count.errors++;}
   return {dispose(){
     if(disposed)return;
-    disposed=true;desktop.dispose();tracker.clear();
+    disposed=true;rejected.clear();desktop.dispose();tracker.clear();
     for(const r of reminders.values())r.dispose();
     reminders.clear();
     for(const s of subscriptions.reverse())s?.dispose?.();

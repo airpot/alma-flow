@@ -58,8 +58,14 @@ export function makeDesktop({context,store,ledger,subscriptions,count,wakeAdapte
     return !stopped;
   }});
   const snapshot=async(owner,scope={})=>{
-    const state=await ledger(owner,{action:'status',withCatalog:true,project:scope.project,goal:scope.goal});
+    const projectOnly=scope.project!==undefined&&scope.goal===undefined;
+    const state=await ledger(owner,{action:'status',withCatalog:true,project:projectOnly?undefined:scope.project,goal:scope.goal});
     if(stopped||!state.ok)throw Error('scope unavailable');
+    if(projectOnly){
+      for(const field of ['items','next','requirements','catalogs']){
+        state[field]=(state[field]??[]).filter(entry=>entry.project===scope.project);
+      }
+    }
     const ids=new Set(state.items.map(i=>i.instance).filter(Boolean));
     let instances=[];
     if(ids.size&&validId(owner)){
@@ -186,7 +192,12 @@ export function makeDesktop({context,store,ledger,subscriptions,count,wakeAdapte
       if(p.ok&&p.goals.some(g=>g.goal===r.goal))r.conflict='existing-local-target';
       return r;
     }
-    if(args.action==='overview')return {ok:true,snapshot:await snapshot(owner,args)};
+    if(args.action==='overview'){
+      if(args.project!==undefined&&(typeof args.project!=='string'||!args.project.trim()))return fail('项目必须是非空字符串');
+      if(args.goal!==undefined&&(typeof args.goal!=='string'||!args.goal.trim()))return fail('目标必须是非空字符串');
+      if(args.goal!==undefined&&args.project===undefined)return fail('提供目标时需要项目');
+      try{return {ok:true,snapshot:await snapshot(owner,args)}}catch{return fail('进度读取失败，请核对当前主对话的目标归属和台账状态。')}
+    }
     if(args.action==='arm')return equipped?wake.arm(owner,args):fail('宿主未提供可信费用硬上限与受控推理接口，仅允许本机提醒。');
     if(args.action==='revoke')return wake.revoke(owner,args);
     if(['offer','accept','import'].includes(args.action)){

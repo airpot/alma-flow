@@ -1,0 +1,13 @@
+{
+  "project-manager": {"model": "magpie:auto/deepseek-v4.1-flash", "reasoningEffort": "high"},
+  "researcher": {"model": "magpie:auto/deepseek-v4.1-flash", "reasoningEffort": "high"},
+  "operator": {"model": "magpie:auto/deepseek-v4.1-flash", "reasoningEffort": "high"},
+  "qa-delivery": {"model": "magpie:auto/deepseek-v4.1-flash", "reasoningEffort": "high"},
+  "evaluator": {"model": "magpie:auto/deepseek-v4.1-flash", "reasoningEffort": "high"},
+  "planner": {"model": "magpie:auto/gpt-6.2-sol", "reasoningEffort": "high"},
+  "product-designer": {"model": "magpie:auto/gpt-6.2-sol", "reasoningEffort": "high"},
+  "product-manager": {"model": "magpie:auto/gpt-6.2-sol", "reasoningEffort": "high"},
+  "designer": {"model": "magpie:auto/gpt-6.2-sol", "reasoningEffort": "medium"},
+  "developer": {"model": "magpie:auto/gpt-6.1-terra", "reasoningEffort": "high"},
+  "product-leader": {"model": "magpie:auto/gpt-6.3-astra", "reasoningEffort": "high"}
+}

@@ -116,3 +116,45 @@ test('原生移交入口逐端确认并复核工作区，项目目录随所有�
   assert(!(await call(p,target)).ok);const r=await confirm(target,{...b,action:'accept',evidence:'verified',offerId:ticket.offerId});assert(r.ok,r.error);
   assert.equal((await call(p,target)).catalog.items[0].uid,'FR-01');assert(!(await call(p,source)).ok);
 });
+
+test('overview 支持项目筛选并拒绝无效范围',async t=>{
+  const {call}=await run(t);
+  for(const project of ['alpha','beta']){
+    const b={project,goal:'g',version:'v1',authorization:'local'};
+    assert((await call({...b,action:'add',id:'dev',role:'developer',stage:'开发',next:'验收'})).ok);
+    assert((await call({...b,action:'requirement',id:'R',title:project,criteria:'验收',depends:['dev']})).ok);
+    assert((await call({...b,action:'portfolio',op:'define',uid:'FR-'+project,module:'模块',title:project,revision:'v1',milestone:'一期',endpoint:'本机',checks:[{id:'R',label:'验收'}]})).ok);
+  }
+  const result=await call({action:'overview',project:'alpha'});assert.equal(result.ok,true,result.error);
+  assert.deepEqual(result.snapshot.rows.map(r=>r.project),['alpha']);
+  assert.deepEqual(result.snapshot.requirements.map(r=>r.project),['alpha']);
+  assert.deepEqual(result.snapshot.projects.map(r=>r.project),['alpha']);
+  assert.deepEqual(result.snapshot.projects[0].catalog.items.map(r=>r.title),['alpha']);
+  assert((await call({action:'overview',project:'alpha',goal:'g'})).ok);
+  assert.equal((await call({action:'overview'})).snapshot.rows.length,2);
+  for(const args of [{goal:'g'},{project:''},{project:42},{project:'alpha',goal:''},{project:'alpha',goal:null}]){
+    const r=await call({action:'overview',...args});assert.equal(r.ok,false);assert(!/面板|视图/.test(r.error));
+  }
+});
+
+test('无面板按项目读取单次快照，拒绝越权与异常正文泄露',async t=>{
+  const {makeDesktop}=await import('../desktop.mjs');let calls=0;
+  const cells=['alpha','beta'].map(project=>({project,goal:'g',id:'job',stage:'检查',role:'developer',status:'READY'}));
+  const ledger=async(owner,a)=>{
+    calls++;if(a.goal==='broken')throw Error('private-raw-detail');
+    return {ok:true,items:cells,next:cells.map(i=>({...i,kind:i.project==='alpha'?'ready':'blocked'})),catalogs:cells.map(({project})=>({project,catalog:{items:[{title:project}]}}))};
+  };
+  const d=makeDesktop({context:{events:{on(){}}},subscriptions:[],ledger,store:{get(){},set(){}},count:{}});t.after(()=>d.dispose());
+  assert.equal(d.mount(),false);
+  const x=await d.action('owner',{action:'overview',project:'alpha'});
+  assert.equal(calls,1);assert(x.ok);assert.equal(x.snapshot.stats.ready,1);assert.equal(x.snapshot.stats.blocked,0);
+  assert(!JSON.stringify(x).includes('beta'));assert.equal(cells.length,2);
+  const e=await d.action('owner',{action:'overview',project:'alpha',goal:'broken'});
+  assert(!e.ok);assert(!e.error.includes('private-raw-detail'));
+});
+test('其他主线程拥有的目标不可读；单项目筛选不可跨线程',async t=>{
+  const {call}=await run(t);const b={project:'alpha',goal:'g'};
+  assert((await call({...b,action:'add',role:'developer',stage:'实施',version:'v1',authorization:'local',id:'job',next:'核对'})).ok);
+  const denied=await call({...b,action:'overview'},'other');assert(!denied.ok);assert.doesNotMatch(denied.error,/配对|面板|连接/);
+  const other=await call({action:'overview',project:'alpha'},'other');assert.equal(other.snapshot.rows.length,0);
+});
