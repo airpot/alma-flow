@@ -1,11 +1,11 @@
 import {createHash} from 'node:crypto';
-import {portfolioFields} from './portfolio.mjs?v=2.6.0';
+import {portfolioFields} from './portfolio.mjs?v=3.2.0';
 import {readFileSync} from 'node:fs';
-import {createBridge,browserBridge} from './bridge.mjs?v=2.4.2';
-import {panelHTML} from './view.mjs?v=2.6.0';
-import {projectSnapshot} from './metrics.mjs?v=2.4.0-final';
-import {createTransfer} from './transfer.mjs?v=2.6.0';
-import {createWake} from './wake.mjs?v=2.4.0-final';
+import {createBridge,browserBridge} from './bridge.mjs?v=3.2.0';
+import {panelHTML} from './view.mjs?v=3.2.0';
+import {projectSnapshot} from './metrics.mjs?v=3.2.0';
+import {createTransfer} from './transfer.mjs?v=3.2.0';
+import {createWake} from './wake.mjs?v=3.2.0';
 
 const validId=id=>typeof id==='string'&&/^[a-zA-Z0-9_-]{6,100}$/.test(id);
 const fail=error=>({ok:false,error});
@@ -30,7 +30,7 @@ export const panelFields={
   manifest:{type:'object',additionalProperties:false,properties:{project:{type:'string'},goal:{type:'string'},version:{type:'string'},items:{type:'array',maxItems:100,items:{type:'object',additionalProperties:false,properties:{id:{type:'string'},role:{type:'string'},stage:{type:'string'},next:{type:'string'},resource:{type:'string'},depends:{type:'array',items:{type:'string'}}}}}}}
 };
 
-export function makeDesktop({context,store,ledger,subscriptions,count,wakeAdapter}){
+export function makeDesktop({context,store,ledger,subscriptions,count,wakeAdapter,getAutonomy}){
   let stopped=false, panel, bridge;
   const usage=new Map(),confirmations=new Map();
   const usageKey=(owner,item,attempt)=>JSON.stringify([owner,item.project,item.goal,item.id,attempt]);
@@ -76,6 +76,10 @@ export function makeDesktop({context,store,ledger,subscriptions,count,wakeAdapte
     }
     if(stopped)throw Error('inactive');
     const scoped=structuredClone(state);
+    let jobs=[],grant=null;
+    try{const data=await store.get('jobs:'+owner,{pending:[]});if(Array.isArray(data?.pending))jobs=data.pending;}catch{}
+    try{if(typeof getAutonomy==='function')grant=await getAutonomy(owner);}catch{}
+    if(stopped)throw Error('inactive');
     for(const item of scoped.items){
       const a=item.attempts?.at(-1), instance=instances.find(x=>x.id===item.instance);
       if(!instance||!a||a.instance!==item.instance||a.version!==item.version||item.attemptInvalidated)continue;
@@ -87,10 +91,18 @@ export function makeDesktop({context,store,ledger,subscriptions,count,wakeAdapte
       }
     }
     const aggregate=(input,hosts)=>{
-      const r=projectSnapshot(input,{instances:hosts});if(!r.ok)throw Error('projection');
+      const r=projectSnapshot(input,{instances:hosts,jobs,owner});if(!r.ok)throw Error('projection');
       const data=r.snapshot;
       for(const row of data.rows){
         const item=input.items.find(x=>x.project===row.project&&x.goal===row.goal&&x.id===row.id);
+        const handoff=input.transitions?.find(x=>x.project===row.project&&x.goal===row.goal&&x.id===row.id);
+        if(handoff){
+          row.handoffReviewer=handoff.reviewer;row.successor=handoff.successorId??null;
+          if(['required','blocked','failed_review','due'].includes(handoff.kind)){
+            row.phase=handoff.kind;row.kind=handoff.kind==='blocked'?'blocked':'check';
+            row.checkAt=handoff.checkAt??row.checkAt;row.next=handoff.next??'核查失败并安排返工';
+          }
+        }
         for(const a of row.attempts){
           const raw=item?.attempts?.filter(x=>x.instance===a.instance&&x.claimedAt===a.claimedAt);
           const usageRow=raw?.length===1?usage.get(usageKey(owner,item,raw[0].attempt)):null;
@@ -115,7 +127,11 @@ export function makeDesktop({context,store,ledger,subscriptions,count,wakeAdapte
       const items=scoped.items.filter(i=>i.project===project),ids=new Set(items.map(i=>i.instance).filter(Boolean));
       const result=aggregate({...scoped,items,next:scoped.next.filter(n=>n.project===project)},instances.filter(i=>ids.has(i.id)));
       const catalog=scoped.catalogs?.find(c=>c.project===project)?.catalog;
-      return {project:result.rows[0]?.project??null,stats:result.stats,...(catalog?{catalog}:{})};
+      const g=grant?.project===project&&items.some(i=>i.goal===grant.goal)?grant:null;
+      const expiry=typeof g?.expiresAt==='number'?g.expiresAt:Date.parse(g?.expiresAt);
+      const status=!g?'none':g.reason==='expired'||(!g.reason&&Number.isFinite(expiry)&&expiry<=Date.now())?'expired':g.reason==='limit'||(!g.reason&&Number.isFinite(g.used)&&Number.isFinite(g.limit)&&g.used>=g.limit)?'exhausted':g.reason?'stopped':'active';
+      const autonomy={status,...(g?{used:Number.isFinite(g.used)?g.used:null,limit:Number.isFinite(g.limit)?g.limit:null,pending:!!g.pending}: {})};
+      return {project:result.rows[0]?.project??null,stats:result.stats,autonomy,...(catalog?{catalog}:{})};
     });
     return data;
   };

@@ -25,6 +25,7 @@ export function projectSnapshot(state, options = {}) {
     if (!old || (priority[entry.kind] || 0) > (priority[old.kind] || 0)) adviceByKey.set(k, entry);
   }
   const instances = Array.isArray(options.instances) ? options.instances : [];
+  const jobs = Array.isArray(options.jobs) ? options.jobs : [];
   const stats = { total: 0, done: 0, cancelled: 0, running: 0, waiting: 0, blocked: 0, check: 0, ready: 0, peak: 0, medianWaitMs: null, retries: 0, cost: null, currency: null };
   const intervals = [], waits = [];
   const rows = [...itemsByKey.values()].map(item => {
@@ -61,10 +62,16 @@ export function projectSnapshot(state, options = {}) {
       const fullTest = /(?:full\s*test|全量测试)/i.test(`${item.stage || ''} ${item.next || ''}`);
       if (checkAt !== null ? now >= checkAt : updatedAt !== null && now - updatedAt >= (fullTest ? 90 : 30) * 60000) diagnosis = 'stalled';
     }
+    const matchedJobs = item.role === 'main' && item.instance === options.owner && !item.attemptInvalidated ? jobs.filter(j => j && ['project','goal','id','attempt','version'].every(k => typeof item[k] === 'string' && item[k] && j[k] === item[k])) : [];
+    const job = matchedJobs.length === 1 ? matchedJobs[0] : null;
+    const phase = status === 'DONE' ? 'done' : status === 'CANCELLED' ? 'cancelled' :
+      job?.status === 'notice' ? 'notice' : ['check','failed','unknown'].includes(job?.status) || matchedJobs.length > 1 ? 'check' :
+      kind === 'check' ? 'check' : job?.status === 'running' && status === 'RUNNING' ? 'running' :
+      status === 'RUNNING' && host?.state === 'running' ? 'running' : 'waiting';
     stats.total++;
     const bucket = kind === 'inflight' ? 'running' : kind;
     if (Object.hasOwn(stats, bucket)) stats[bucket]++;
-    return { id: text(item.id), project: text(item.project), goal: text(item.goal), role: text(item.role), stage: text(item.stage), status, kind, reason: text(advice?.reason || item.reason), next: text(item.next), version: text(item.version), updatedAt: date(item.updatedAt), checkAt: date(item.checkAt), instance: text(item.instance), evidence: text(item.evidence), diagnosis, resource:text(item.resource),depends:(item.depends??[]).map(text).filter(Boolean),host:text(item.binding?.host),root:text(item.binding?.root),baseline:text(item.binding?.baseline),attempts };
+    return { id: text(item.id), project: text(item.project), goal: text(item.goal), role: text(item.role), stage: text(item.stage), status, kind, phase, reason: text(advice?.reason || item.reason), next: text(item.next), version: text(item.version), updatedAt: date(item.updatedAt), checkAt: date(item.checkAt), instance: text(item.instance), evidence: text(item.evidence), diagnosis, resource:text(item.resource),depends:(item.depends??[]).map(text).filter(Boolean),host:text(item.binding?.host),root:text(item.binding?.root),baseline:text(item.binding?.baseline),attempts };
   });
   const events = intervals.flatMap(([start, end]) => start === end ? [] : [[start, 1], [end, -1]]).sort((a, b) => a[0] - b[0] || a[1] - b[1]);
   let concurrent = 0;

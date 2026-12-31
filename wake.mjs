@@ -18,7 +18,7 @@
 const nonempty = x => typeof x === 'string' && x.trim().length > 0;
 const fields = ['project','goal','id','version','attempt','authorization','evidence','currency'];
 const fail = error => ({ok:false,error});
-const key = (thread, i) => `alma-flow-v2:wake:${JSON.stringify([thread,i.project,i.goal,i.id,i.version,i.attempt])}`;
+const key = (thread, i) => `alma-flow:wake:${JSON.stringify([thread,i.project,i.goal,i.id,i.version,i.attempt])}`;
 const fixedMessage = 'A task event needs review.';
 
 export function createWake({ledger, store, send, quote, bounded=false, now = Date.now} = {}) {

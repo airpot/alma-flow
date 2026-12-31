@@ -42,10 +42,10 @@ test('读取途中切换线程，旧窗口无法显示快照',async()=>{
 });
 test('真实工具栏回调与当前线程配合，普通面板命令不签发免码授权',async()=>{
   const hooks={},commands={},reads=[],subscriptions=[];let bar,toolbar,recv;
-  const ctx={id:'alma-flow-v2',events:{on(k,f){hooks[k]=f}},commands:{register(k,f){commands[k]=f}},chat:{getActiveThread:async()=>({id:'local123'})},ui:{createPanel(){return {show(){},onMessage(f){recv=f},postMessage(){}}},createToolbarButton(x){toolbar=x;return {hide(){}}},createStatusBarItem(){return bar={show(){}}}}};
+  const ctx={id:'alma-flow',events:{on(k,f){hooks[k]=f}},commands:{register(k,f){commands[k]=f}},chat:{getActiveThread:async()=>({id:'local123'})},ui:{createPanel(){return {show(){},onMessage(f){recv=f},postMessage(){}}},createToolbarButton(x){toolbar=x;return {hide(){}}},createStatusBarItem(){return bar={show(){}}}}};
   const d=makeDesktop({context:ctx,store:{get(){},set(){}},ledger:async owner=>{reads.push(owner);return {ok:true,items:[],next:[]}},subscriptions,count:{errors:0}});
   d.mount();const p=peer('12345678');await recv(p);commands.panel();await recv(click(p));assert.equal(reads.length,0);
-  assert.equal(bar.command,'alma-flow-v2:button:open-flow#click');await toolbar.onClick({threadId:'local123'});await recv(click(p,2));assert.deepEqual(reads,['local123']);d.dispose();
+  assert.equal(bar.command,'alma-flow:button:open-flow#click');await toolbar.onClick({threadId:'local123'});await recv(click(p,2));assert.deepEqual(reads,['local123']);d.dispose();
 });
 
 
@@ -63,7 +63,7 @@ test('完整页面与原生桥联动：点击免码、显示所选项目、切�
   }
   const root=new Node('main'),hooks={},queue=[],events=[],reads=[];
   let html,open,receive,fromHost,thread='owner123';
-  const ctx={id:'alma-flow-v2',events:{on(k,fn){hooks[k]=fn}},commands:{register(){}},chat:{getActiveThread:async()=>({id:thread})},ui:{
+  const ctx={id:'alma-flow',events:{on(k,fn){hooks[k]=fn}},commands:{register(){}},chat:{getActiveThread:async()=>({id:thread})},ui:{
     createPanel(opts){html=opts.html;return {show(){},onMessage(f){receive=f},postMessage(frame){queue.push(fromHost(frame))}}},
     createToolbarButton(opts){open=opts.onClick;return {hide(){}}},createStatusBarItem(){return {show(){}}}
   }};

@@ -24,7 +24,7 @@ test('preview validates without storage access or writes', async () => {
 });
 
 test('project returns only current owner groups in the current thread', async () => {
-  const store = memory({ 'alma-flow-v2:owners': { '["p","g"]': 'other', '["p","mine"]': 't' }, 'alma-flow-v2:thread:t': { groups: [{ project: 'p', goal: 'g', items: [{ id: 'secret' }] }, { project: 'p', goal: 'mine', items: [{ id: 'mine', status: 'READY' }] }] } });
+  const store = memory({ 'alma-flow:owners': { '["p","g"]': 'other', '["p","mine"]': 't' }, 'alma-flow:thread:t': { groups: [{ project: 'p', goal: 'g', items: [{ id: 'secret' }] }, { project: 'p', goal: 'mine', items: [{ id: 'mine', status: 'READY' }] }] } });
   const result = await createTransfer(store)('t', { action: 'project', project: 'p' });
   assert.equal(result.ok, true);
   assert.deepEqual(result.goals.map(g => g.goal), ['mine']);
@@ -46,7 +46,7 @@ test('verified import creates an unauthorized group and transfer retries after c
   const data = {}; let failCommit = false; let inLock = false;
   const store = {
     get: async (key, fallback) => structuredClone(data[key] ?? fallback),
-    set: async (key, value) => { if (failCommit && key === 'alma-flow-v2:owners') { failCommit = false; throw Error('commit failure'); } data[key] = structuredClone(value); },
+    set: async (key, value) => { if (failCommit && key === 'alma-flow:owners') { failCommit = false; throw Error('commit failure'); } data[key] = structuredClone(value); },
     exclusive: async fn => { assert.equal(inLock, false); inLock = true; try { return await fn(); } finally { inLock = false; } }
   };
   const transfer = createTransfer(store, { verify: async () => { assert.equal(inLock, true); return true; } });
@@ -95,7 +95,7 @@ test('non-boolean verification never writes', async () => {
 
 test('an interrupted import can retry its staged candidate', async () => {
   const data = {}; let fail = true;
-  const store = { get: async (k, d) => structuredClone(data[k] ?? d), set: async (k, v) => { if (k === 'alma-flow-v2:owners' && fail) { fail = false; throw Error('failure'); } data[k] = structuredClone(v); }, exclusive: async fn => fn() };
+  const store = { get: async (k, d) => structuredClone(data[k] ?? d), set: async (k, v) => { if (k === 'alma-flow:owners' && fail) { fail = false; throw Error('failure'); } data[k] = structuredClone(v); }, exclusive: async fn => fn() };
   const transfer = createTransfer(store, { verify: async () => true });
   const ledger = createLedger(store);
   const input = { action: 'import', project: 'p', goal: 'g', version: 'v1', authorization: 'user-ref', evidence: 'checked-ref', manifest };

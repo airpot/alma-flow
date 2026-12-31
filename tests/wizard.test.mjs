@@ -24,12 +24,12 @@ async function mock(t){
     throw Error('unexpected request');
   };
   const reg=target=>(k,fn)=>{target[k]=fn;return {dispose(){delete target[k]}}};
-  const ctx={id:'alma-flow-v2',storagePath:dir,extensionPath:root,commands:{register:reg(commands)},events:{on:reg(events)},tools:{register:reg(tools)},ui:{showQuickPick:async items=>{const v=answers.shift();if(v!==undefined)assert(items.some(x=>x.value===v),String(v));return v},showConfirmDialog:async()=>answers.shift(),showNotification:m=>notes.push(m)}};
+  const ctx={id:'alma-flow',storagePath:dir,extensionPath:root,commands:{register:reg(commands)},events:{on:reg(events)},tools:{register:reg(tools)},ui:{showQuickPick:async items=>{const v=answers.shift();if(v!==undefined)assert(items.some(x=>x.value===v),String(v));return v},showConfirmDialog:async()=>answers.shift(),showNotification:m=>notes.push(m)}};
   return {ctx,dir,skills,answers,calls,state,events,commands,tools,api};
 }
 test('activation is passive, no settings requests, dispose unregisters setup',async t=>{
   const x=await mock(t);const plugin=await activate(x.ctx);
-  assert.equal(typeof x.commands.setup,'function');assert.equal(x.commands.health().version,'3.0.0');
+  assert.equal(typeof x.commands.setup,'function');assert.equal(x.commands.health().version,'3.2.0');
   const out={};await x.events['chat.system.transform']({systemPrompt:'base'},out);assert.match(out.systemPrompt,/project-manager/);
   plugin.dispose();assert.equal(x.commands.setup,undefined);assert.equal(x.calls.length,0);
 });

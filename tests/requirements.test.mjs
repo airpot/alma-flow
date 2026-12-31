@@ -81,7 +81,7 @@ test('read revalidates invalidated completed work even if its receipt is unchang
   const { data, ledger: l } = setup(); await add(l, 'dev'); await add(l, 'qa', { role: 'qa-delivery', stage: 'acceptance' });
   await requirement(l); await complete(l, 'dev'); const attempt = await complete(l, 'qa');
   assert.equal((await sign(l, attempt)).requirement.status, 'accepted');
-  const state = data.get('alma-flow-v2:thread:t'); state.groups[0].items.find(x => x.id === 'dev').attemptInvalidated = true;
+  const state = data.get('alma-flow:thread:t'); state.groups[0].items.find(x => x.id === 'dev').attemptInvalidated = true;
   assert.equal((await l('t', { action: 'status', ...base })).requirements[0].status, 'stale');
 });
 
@@ -103,7 +103,7 @@ test('same-version blocked required task shows blocked', async () => {
 test('验收时间早于必需任务完成或复用实施实例，均不可签收',async()=>{
   const {data,ledger:l}=setup();await add(l,'dev');await add(l,'qa',{role:'qa-delivery',stage:'验收'});
   await requirement(l);await complete(l,'dev');const a=await complete(l,'qa');
-  const [dev,qa]=data.get('alma-flow-v2:thread:t').groups[0].items;
+  const [dev,qa]=data.get('alma-flow:thread:t').groups[0].items;
   const record=qa.attempts[0],end=record.completedAt;record.completedAt='2020-01-01T00:00:00.000Z';
   assert.equal((await sign(l,a)).ok,false);record.completedAt=end;
   qa.instance=record.instance=dev.instance;assert.equal((await sign(l,a)).ok,false);

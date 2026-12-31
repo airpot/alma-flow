@@ -32,7 +32,7 @@ function validate(manifest) {
   return [...ids].every(visit);
 }
 
-const threadKey = id => `alma-flow-v2:thread:${encodeURIComponent(id)}`;
+const threadKey = id => `alma-flow:thread:${encodeURIComponent(id)}`;
 const ownerKey = (project, goal) => JSON.stringify([project, goal]);
 const digest = value => createHash('sha256').update(JSON.stringify(value)).digest('hex');
 const copy = value => JSON.parse(JSON.stringify(value));
@@ -57,8 +57,8 @@ export function createTransfer(store, { verify } = {}) {
       if (!ref(input.project)) return fail('project required');
       try {
         const read = async () => {
-          const owners = await store.get('alma-flow-v2:owners', {});
-          const state = await store.get(`alma-flow-v2:thread:${encodeURIComponent(threadId)}`, { groups: [] });
+          const owners = await store.get('alma-flow:owners', {});
+          const state = await store.get(`alma-flow:thread:${encodeURIComponent(threadId)}`, { groups: [] });
           const groups = state.groups.filter(g => g.project === input.project && owners[JSON.stringify([g.project, g.goal])] === threadId);
           return { ok: true, project: input.project, goals: groups.map(g => ({ goal: g.goal, transferVersion: revision(g), items: g.items.length, statuses: g.items.reduce((counts, item) => { const status = item.status; if (typeof status === 'string') counts[status] = (counts[status] || 0) + 1; return counts; }, Object.create(null)) })) };
         };
@@ -70,7 +70,7 @@ export function createTransfer(store, { verify } = {}) {
       if (![input.project, input.goal, input.version, input.authorization, input.evidence].every(ref)) return fail('project, goal, version, authorization and evidence required');
       try {
         return await store.exclusive(async () => {
-          const owners = copy(await store.get('alma-flow-v2:owners', {}));
+          const owners = copy(await store.get('alma-flow:owners', {}));
           const scope = ownerKey(input.project, input.goal);
           if (input.action === 'import') {
             if (!validate(input.manifest) || input.manifest.project !== input.project || input.manifest.goal !== input.goal || input.manifest.version !== input.version || Object.hasOwn(owners, scope)) return fail('invalid manifest or existing owner');
@@ -89,7 +89,7 @@ export function createTransfer(store, { verify } = {}) {
               await store.set(threadKey(threadId), state);
             }
             owners[scope] = threadId;
-            await store.set('alma-flow-v2:owners', owners);
+            await store.set('alma-flow:owners', owners);
             return { ok: true, project: input.project, goal: input.goal, items: group.items.length };
           }
           let sourceThread, targetThread, offer;
@@ -98,24 +98,24 @@ export function createTransfer(store, { verify } = {}) {
             if (!ref(targetThread) || targetThread === sourceThread || owners[scope] !== sourceThread) return fail('owner and target required');
           } else {
             if (!ref(input.offerId)) return fail('offer required');
-            offer = await store.get(`alma-flow-v2:offer:${input.offerId}`, null);
+            offer = await store.get(`alma-flow:offer:${input.offerId}`, null);
             if (!offer || offer.targetThread !== threadId || offer.project !== input.project || offer.goal !== input.goal || offer.version !== input.version || offer.expiresAt <= Date.now()) return fail('invalid or expired offer');
             sourceThread = offer.sourceThread; targetThread = threadId;
             if (owners[scope] !== sourceThread) return fail('source no longer owns group');
           }
           const sourceState = await store.get(threadKey(sourceThread), { groups: [] });
           const group = sourceState.groups.find(g => g.project === input.project && g.goal === input.goal);
-          const locks = await store.get('alma-flow-v2:locks', {});
+          const locks = await store.get('alma-flow:locks', {});
           if (!group || !safeGroup(group, locks, sourceThread)) return fail('group has active or unresolved work');
           if (!group.items.length || revision(group)!==input.version) return fail('actual version mismatch; split or reconcile the scope first');
-          const catalog=await store.get('alma-flow-v2:catalog:'+encodeURIComponent(input.project),{items:[],scopes:[]});
+          const catalog=await store.get('alma-flow:catalog:'+encodeURIComponent(input.project),{items:[],scopes:[]});
           const fingerprint = digest([group,catalog.items.filter(i=>i.goal===input.goal),catalog.scopes.filter(s=>s.goals.includes(input.goal))]);
           if (offer && offer.fingerprint !== fingerprint) return fail('source changed');
           if (await verify(threadId, input, { sourceThread, targetThread, group: copy(group) }) !== true) return fail('verification rejected');
           if (input.action === 'offer') {
             const offerId = randomUUID();
             const expiresAt = Date.now() + 5 * 60 * 1000;
-            await store.set(`alma-flow-v2:offer:${offerId}`, { sourceThread, targetThread, project: input.project, goal: input.goal, version: input.version, fingerprint, expiresAt });
+            await store.set(`alma-flow:offer:${offerId}`, { sourceThread, targetThread, project: input.project, goal: input.goal, version: input.version, fingerprint, expiresAt });
             return { ok: true, offerId, expiresAt };
           }
           const targetState = copy(await store.get(threadKey(targetThread), { groups: [] }));
@@ -128,7 +128,7 @@ export function createTransfer(store, { verify } = {}) {
             await store.set(threadKey(targetThread), targetState);
           }
           owners[scope] = targetThread;
-          await store.set('alma-flow-v2:owners', owners);
+          await store.set('alma-flow:owners', owners);
           return { ok: true, project: input.project, goal: input.goal, sourceThread, targetThread };
         });
       } catch { return fail('storage or verification failure'); }

@@ -74,10 +74,14 @@ function task(row){
   const key=JSON.stringify([row.project,row.goal,row.id]);
   const card=fold('task',key),head=el('summary');
   const title=el('span',label(row.stage)+' · '+value(row.id),'title');title.title=title.textContent;
-  const state=row.kind==='check'?'待核查':label(row.status);
+  const phases={due:'复查已到期',required:'待安排后继',blocked:'待复查',failed_review:'待返工核查',running:'运行中',notice:'待取原件',check:'待核查',done:'已完成',cancelled:'已取消',waiting:'等待中'};
+  const state=phases[row.phase]||(row.kind==='check'?'待核查':label(row.status));
   const kind=['check','done','ready','inflight','blocked','waiting'].includes(row.kind)?row.kind:'';
   add(head,title,el('span',label(row.role),'role'),el('span',state,'status '+kind));add(card,head);
   const grid=el('div',null,'detail');
+  if(row.handoffReviewer)field(grid,'接手角色',label(row.handoffReviewer));
+  if(row.successor)field(grid,'后继任务',row.successor);
+  if(row.status==='DONE'&&['required','blocked','due'].includes(row.phase))field(grid,'交接安排',row.next);
   for(const [k,v] of [['阶段',label(row.stage)],['角色',label(row.role)],['状态',label(row.status)],['原因',row.reason],['下一步',isClosed(row)?null:row.next],['诊断',row.diagnosis?label(row.diagnosis):null],['下次检查',date(row.checkAt)],['最近进展',date(row.updatedAt)],['版本',row.version],['资源',row.resource],['依赖',row.depends?.join('、')],['工作树',row.root],['主机',row.host],['基线',row.baseline],['执行实例',row.instance],['证据',row.evidence]])field(grid,k,v);
   if(!isClosed(row)){
     const buttons=el('div',null,'controls');
@@ -218,6 +222,16 @@ function draw(){
     for(const row of filtered.sort((a,b)=>priority[a.status]-priority[b.status]||recent(b)-recent(a)))add(root,requirement(row));
   }
   const legacy=fold('legacy','legacy');add(legacy,el('summary','流程详情'));
+  const phases=[['running','运行中'],['required','待安排后继'],['due','复查已到期'],['blocked','待复查'],['failed_review','待返工核查'],['notice','待取原件'],['check','待核查'],['done','已完成']];
+  const phaseSummary=el('div',null,'summary');for(const [key,name] of phases)metric(phaseSummary,name,rows.filter(r=>r.phase===key).length);
+  metric(phaseSummary,'待验收',requirements.filter(r=>r.status==='review').length);
+  metric(phaseSummary,'疑似停滞',rows.filter(r=>r.diagnosis==='stalled').length);
+  const autonomy=snapshot.projects?.find(x=>x.project===project)?.autonomy;
+  const authLabels={none:'无授权',active:'已授权',stopped:'已停',expired:'已过期',exhausted:'已耗尽'};
+  if(autonomy)metric(phaseSummary,'授权状态',authLabels[autonomy.status]||'未知');
+  if(autonomy?.used!=null&&autonomy?.limit!=null)metric(phaseSummary,'授权用量',autonomy.used+'/'+autonomy.limit);
+  if(autonomy?.pending)metric(phaseSummary,'授权待处理','是');
+  add(legacy,phaseSummary);
   const flowDone=rows.filter(x=>x.status==='DONE').length;
   if(rows.length)add(legacy,el('div','已完成 '+flowDone+'/'+rows.length+' 流程','secondary'));
   const more=fold('more','more');add(more,el('summary','流程筛选'));

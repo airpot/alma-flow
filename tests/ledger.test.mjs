@@ -253,9 +253,9 @@ test('due and legacy invalid waits require checking while retaining the lock', a
   result = await invoke(l, 'wait', 'a', { attempt, reason: 'still waiting', next: 'check again', checkAt: '2999-01-01T00:00:00.000Z' });
   assert.equal(result.next.find(x => x.id === 'a').kind, 'waiting');
   assert.equal((await invoke(l, 'wait', 'a', { attempt, reason: 'bad', next: 'check', checkAt: 'later' })).ok, false);
-  const state = await s.get('alma-flow-v2:thread:t', {});
+  const state = await s.get('alma-flow:thread:t', {});
   state.groups[0].items.find(x => x.id === 'a').checkAt = 'later';
-  await s.set('alma-flow-v2:thread:t', state);
+  await s.set('alma-flow:thread:t', state);
   result = await l('t', { action: 'status', ...base });
   assert.equal(result.next.find(x => x.id === 'a').kind, 'check');
   assert.equal(result.items.find(x => x.id === 'a').holdsResource, true);
@@ -329,9 +329,9 @@ test('observation requires matching recorded version and explicit actions clear 
   const s = store(), l = createLedger(s); await add(l, 'a');
   const attempt = (await invoke(l, 'claim', 'a')).item.attempt;
   await invoke(l, 'start', 'a', { attempt, instance: 'worker' });
-  const state = await s.get('alma-flow-v2:thread:t', {});
+  const state = await s.get('alma-flow:thread:t', {});
   state.groups[0].items[0].attempts[0].version = 'old';
-  await s.set('alma-flow-v2:thread:t', state);
+  await s.set('alma-flow:thread:t', state);
   assert.equal((await invoke(l, 'observe', 'a', { attempt, instance: 'worker', reason: 'failed' })).ok, false);
 });
 

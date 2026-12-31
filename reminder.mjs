@@ -17,7 +17,7 @@ export function createReminder({ledger, notify, now = Date.now, mergeMs = 50} = 
       if (!valid(i)) continue;
       const row = state.next.find(n => n.project === i.project && n.goal === i.goal && n.id === i.id);
       if (!row || row.diagnostic === 'orphan_lock') continue;
-      if (i.status === 'RUNNING' && row.kind === 'check' && i.observed && i.instance && i.observed.attempt === i.attempt && i.observed.instance === i.instance && ['succeeded','failed'].includes(i.observed.reason)) {
+      if (['RUNNING','WAITING'].includes(i.status) && row.kind === 'check' && i.observed && i.instance && i.observed.attempt === i.attempt && i.observed.instance === i.instance && ['succeeded','failed'].includes(i.observed.reason)) {
         const k = key(id, i, 'observed', [i.observed.at, i.observed.reason, i.instance]);
         if (!seen.has(k) && ready.length < limit - seen.size) ready.push(k);
       } else if (i.status === 'WAITING') {

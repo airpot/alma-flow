@@ -1,7 +1,7 @@
 // Called inside the existing ledger transaction, after the owner index has been checked.
 import {createHash} from 'node:crypto';
-import {changeCatalog,projectCatalog} from './catalog.mjs?v=2.6.0';
-import {exportPlan,previewPlan,qualityIssues} from './exchange.mjs?v=2.6.0';
+import {changeCatalog,projectCatalog} from './catalog.mjs?v=3.2.0';
+import {exportPlan,previewPlan,qualityIssues} from './exchange.mjs?v=3.2.0';
 const fail=error=>({ok:false,error});
 const digest=value=>createHash('sha256').update(JSON.stringify(value)).digest('hex');
 const short=s=>typeof s==='string'&&s.trim()&&s.length<=200&&!/[\r\n<>]|(?:密码|密钥|secret|bearer|api[_-]?key|pass\x77ord|token|\bsk[-_])/i.test(s);
@@ -45,7 +45,7 @@ export async function portfolio(store,project,groups,requirements,input){
   const goals=new Set(groups.filter(g=>g.project===project).map(g=>g.goal));
   if(!goals.size||input&&!goals.has(input.goal))return fail('未核实当前目标归属');
   const reqs=requirements.filter(r=>r.project===project&&goals.has(r.goal));
-  const storageKey='alma-flow-v2:catalog:'+encodeURIComponent(project);
+  const storageKey='alma-flow:catalog:'+encodeURIComponent(project);
   const db=structuredClone(await store.get(storageKey,{items:[],scopes:[]}));
   const {catalog,signature,visible}=projection(db,goals,reqs);
   if(!input||input.op==='list')return {ok:true,catalog};

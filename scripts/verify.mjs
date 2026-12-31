@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 
-const original = ['bridge.mjs', 'catalog.mjs', 'context.mjs', 'desktop.mjs', 'exchange.mjs', 'ledger.mjs', 'main.mjs', 'manifest.json', 'metrics.mjs', 'portfolio.mjs', 'relay.mjs', 'reminder.mjs', 'transfer.mjs', 'tweetnacl.cjs', 'tweetnacl.LICENSE', 'view.mjs', 'wake.mjs'];
+const original = ['transitions.mjs','review.mjs','schedule.mjs','receipts.mjs','autonomy.mjs','handoff.mjs','entry.mjs', 'supervisor.mjs', 'jobs.mjs', 'continuity.mjs', 'bridge.mjs', 'catalog.mjs', 'context.mjs', 'desktop.mjs', 'exchange.mjs', 'ledger.mjs', 'main.mjs', 'manifest.json', 'metrics.mjs', 'portfolio.mjs', 'relay.mjs', 'reminder.mjs', 'transfer.mjs', 'tweetnacl.cjs', 'tweetnacl.LICENSE', 'view.mjs', 'wake.mjs'];
 const rootFiles = new Set([...original, 'README.md', 'CHANGELOG.md', 'THIRD_PARTY.md', '.gitignore', '.gitattributes', 'package.json']);
 const allowed = /^(?:setup\/[^/]+\.mjs|agents\/profiles\.json|presets\/[^/]+\.json|skills\/flow-[^/]+\/SKILL\.md|templates\/[^/]+\.md|scripts\/[^/]+\.mjs|tests\/[^/]+\.test\.mjs|docs\/[^/]+\.md)$/;
 const directories = /^(?:setup|agents|presets|skills|skills\/flow-[^/]+|templates|scripts|tests|docs)$/;
@@ -55,7 +55,13 @@ export function inspect(root) {
   if ([...files.keys()].filter(n => /^skills\/flow-[^/]+\/SKILL\.md$/.test(n)).length !== 8) issues.push('Expected 8 skills');
   if ([...files.keys()].filter(n => /^templates\/[^/]+\.md$/.test(n)).length !== 5) issues.push('Expected 5 templates');
   for(const name of ['setup/wizard.mjs','setup/team.mjs','setup/skills.mjs','presets/author.json','README.md','THIRD_PARTY.md','package.json'])if(!files.has(name))issues.push(`Missing file: ${name}`);
-  if(manifest?.id!=='alma-flow-v2'||manifest?.version!==json('package.json')?.version)issues.push('Unexpected ID or package version');
+  if(manifest?.id!=='alma-flow'||manifest?.version!==json('package.json')?.version)issues.push('Unexpected ID or package version');
+  if(typeof manifest?.version==='string'&&files.has('main.mjs')){
+    const main=files.get('main.mjs'),tag=manifest.version.split('.').slice(0,2).join('.');
+    if(!main.includes(`register('health',()=>({version:'${manifest.version}'`))issues.push('Health version differs from manifest');
+    if(!main.includes(`const marker = '[Alma flow v${tag}]'`))issues.push('Prompt marker differs from manifest');
+    for(const [name,content] of files)if(name.endsWith('.mjs'))for(const hit of content.matchAll(/\?v=([A-Za-z0-9._-]+)/g))if(hit[1]!==manifest.version)issues.push(`Module cache version ${hit[1]} in ${name}, expected ${manifest.version}`);
+  }
   const checks = [
     ['personal path', /(?:[A-Za-z]:[\\/](?:Users|Documents and Settings)[\\/][^\\/\s"']+|\/(?:Users|home)\/[^/\s"']+)/i],
     ['private key', /-----BEGIN (?:RSA |EC |OPENSSH |DSA )?PRIVATE KEY-----/],

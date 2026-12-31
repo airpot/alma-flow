@@ -1,7 +1,7 @@
 {
-  "id": "alma-flow-v2",
+  "id": "alma-flow",
   "name": "Alma Flow",
-  "version": "3.0.0",
+  "version": "3.2.0",
   "description": "多智能体研发工作流，含可选的 11 角色团队、专项技能和需求交付工作台。",
   "author": "airpot",
   "homepage": "https://github.com/airpot/alma-flow",

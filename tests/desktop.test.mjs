@@ -8,10 +8,10 @@ const run=async t=>{
   const storagePath=mkdtempSync(join(import.meta.dirname,'.native24-'));
   const events={},commands={},tools={},frames=[];let receive,html;
   const reg=map=>(id,fn)=>{map[id]=fn;return {dispose(){delete map[id]}}};
-  const plugin=await activate({id:'alma-flow-v2',storagePath,events:{on:reg(events)},commands:{register:reg(commands)},tools:{register:reg(tools)},ui:{createPanel(opts){html=opts.html;return {onMessage(fn){receive=fn;return {dispose(){}}},show(){},postMessage(f){frames.push(f)}}},createStatusBarItem(){return {show(){}}}}});
+  const plugin=await activate({id:'alma-flow',flowProfiles:async()=>['qa-delivery','developer','researcher','operator','project-manager'].map(id=>({id,enabled:true})),storagePath,events:{on:reg(events)},commands:{register:reg(commands)},tools:{register:reg(tools)},ui:{createPanel(opts){html=opts.html;return {onMessage(fn){receive=fn;return {dispose(){}}},show(){},postMessage(f){frames.push(f)}}},createStatusBarItem(){return {show(){}}}}});
   t.after(()=>{plugin.dispose();rmSync(storagePath,{recursive:true,force:true})});
   async function call(args,threadId='owner'){
-    const out={};await events['tool.willExecute']({tool:'plugin--alma-flow-v2--work',context:{threadId},args},out);
+    const out={};await events['tool.willExecute']({tool:'plugin--alma-flow--work',context:{threadId},args},out);
     return tools.work.execute(out.args);
   }
   return {call,events,receive,frames,html};
@@ -19,8 +19,8 @@ const run=async t=>{
 test('原生视图：绑定后能看到已完成的真实记录，切换即清空',async t=>{
   const {call,receive,frames,events,html}=await run(t);assert.match(html,/flowUI/);
   const b={id:'sample',project:'class',goal:'demo',version:'v1'};
-  await call({...b,action:'add',role:'developer',authorization:'local',stage:'build',next:'check'});
-  const {attempt}=(await call({...b,action:'claim'})).item;await call({...b,action:'done',attempt,evidence:'readback'});
+  await call({...b,action:'add',role:'main',authorization:'local',stage:'build',next:'check'});
+  await call({...b,action:'plan',ids:['sample'],terminalIds:['sample'],authorization:'local'});const {attempt}=(await call({...b,action:'claim'})).item;assert((await call({...b,action:'start',attempt,instance:'owner'})).ok);await call({...b,action:'done',attempt,evidence:'readback'});
   const key=randomBytes(32);const code='74532109';await receive({type:'join',key:key.toString('base64'),proof:randomBytes(32).toString('base64'),code});
   assert.equal(frames.length,0);assert((await call({action:'connect',view:code})).ok);
   function read(m){const d=createDecipheriv('aes-256-gcm',key,Buffer.from(m.iv,'base64'));const v=Buffer.from(m.body,'base64');d.setAuthTag(v.subarray(-16));return JSON.parse(Buffer.concat([d.update(v.subarray(0,-16)),d.final()]).toString())}
@@ -55,12 +55,15 @@ test('F09 只经可信宿主适配器授权，提醒事件触发一次，用户�
 });
 
 test('需求进入工具与快照，工作项全部结束仍需独立签收，跨线程不可见',async t=>{
-  const {call}=await run(t);
+  const {call,events}=await run(t);
   const base={project:'demo',goal:'feature',version:'release1',authorization:'local'};
   async function complete(id,role,stage){
     const b={...base,id};assert.ok((await call({...b,action:'add',role,stage,next:'核实'})).ok);
     const {attempt}=(await call({...b,action:'claim'})).item;
-    assert.ok((await call({...b,action:'start',instance:'test-'+id,attempt})).ok);
+    const event={tool:'Task',context:{threadId:'owner'},args:{agent_id:role,prompt:'flow-attempt='+attempt+'\nverify'}};
+    const out={};await events['tool.willExecute'](event,out);assert(!out.cancel);
+    await events['tool.didExecute']({...event,result:{taskId:'test-'+id,status:'completed'}});
+    assert.ok((await call({...b,action:'route',attempt,decision:'terminal',reason:'独立验证',evidence:'verified'})).ok);
     assert.ok((await call({...b,action:'done',attempt,evidence:'checked-'+id})).ok);return attempt;
   }
   await complete('dev','developer','实施');const attempt=await complete('qa','qa-delivery','验收');

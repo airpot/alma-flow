@@ -9,17 +9,19 @@ async function fixture(t){
   const storagePath=mkdtempSync(join(import.meta.dirname,'.v23-'));
   const hooks={},commands={},tools={},messages=[];
   const reg=o=>(id,fn)=>{o[id]=fn;return {dispose(){delete o[id]}}};
-  const ctx={id:'alma-flow-v2',storagePath,events:{on:reg(hooks)},tools:{register:reg(tools)},commands:{register:reg(commands)},ui:{showNotification(...args){messages.push(args)}}};
+  const ctx={id:'alma-flow',flowProfiles:async()=>['qa-delivery','developer','researcher','operator','project-manager'].map(id=>({id,enabled:true})),storagePath,events:{on:reg(hooks)},tools:{register:reg(tools)},commands:{register:reg(commands)},ui:{showNotification(...args){messages.push(args)}}};
   let plugin=await activate(ctx);
   const call=async (threadId,action,more={})=>{
     const args={action,project:'sample',goal:threadId,id:'work',version:'v1',...more},out={};
-    await hooks['tool.willExecute']({tool:'plugin--alma-flow-v2--work',context:{threadId},args},out);
+    await hooks['tool.willExecute']({tool:'plugin--alma-flow--work',context:{threadId},args},out);
     const r=await tools.work.execute(out.args);assert(r.ok,r.error);return r;
   };
   const schedule=async (id,ms)=>{
     await call(id,'add',{stage:'qa',role:'developer',next:'HIDDEN_INTERNAL',authorization:'local'});
     const {attempt}=(await call(id,'claim')).item;
-    await call(id,'start',{attempt,instance:id+'-run'});
+    const e={tool:'Task',context:{threadId:id},args:{agent_id:'developer',prompt:'flow-attempt='+attempt+'\nverify'}};
+    const out={};await hooks['tool.willExecute'](e,out);assert(!out.cancel);
+    await hooks['tool.didExecute']({...e,result:{taskId:id+'-run',status:'running'}});
     await call(id,'wait',{attempt,reason:'HIDDEN_INTERNAL',next:'HIDDEN_INTERNAL',checkAt:new Date(Date.now()+ms).toISOString()});
     return attempt;
   };

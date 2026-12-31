@@ -9,14 +9,14 @@ async function setup(t) {
   const storagePath=mkdtempSync(join(import.meta.dirname,'.flow22-'));
   const hooks={},tools={},commands={},ui={};
   const register=group=>(name,fn)=>{group[name]=fn;return {dispose(){delete group[name]}}};
-  const plugin=await activate({id:'alma-flow-v2',storagePath,events:{on:register(hooks)},commands:{register:register(commands)},tools:{register:register(tools)},ui:{
+  const plugin=await activate({id:'alma-flow',flowProfiles:async()=>['qa-delivery','developer','researcher','operator','project-manager'].map(id=>({id,enabled:true})),storagePath,events:{on:register(hooks)},commands:{register:register(commands)},tools:{register:register(tools)},ui:{
     createPanel(opts){return ui.panel={...opts,postMessage(){throw Error('global broadcast')},show(){},dispose(){}}},
     createStatusBarItem(opts){return ui.bar={...opts,show(){},dispose(){}}}
   }});
   t.after(async()=>{await plugin.dispose();rmSync(storagePath,{force:true,recursive:true})});
   async function call(action,extra={},thread=threadId){
     const args=JSON.parse(JSON.stringify({...base,action,...extra}));
-    const out={};await hooks['tool.willExecute']({tool:'plugin--alma-flow-v2--work',args,context:{threadId:thread}},out);
+    const out={};await hooks['tool.willExecute']({tool:'plugin--alma-flow--work',args,context:{threadId:thread}},out);
     return tools.work.execute(out.args??{});
   }
   await call('add',{role:'developer',stage:'implementation',next:'PRIVATE-NEXT',authorization:'fixture',binding:{workspace:'ws',root:'D:/test',host:'local',baseline:'v0',candidate:'c'}});
@@ -36,7 +36,7 @@ test('V01/V03 认领仅允许同角色同线程派一次，普通任务不受影
 test('V05/V14 暂停后阻止派出，旧句柄及迟到事件不能再写',async t=>{
   const {plugin,before,call,tools,hooks}=await setup(t);await call('pause',{reason:'paused'});
   assert.equal((await before()).cancel,true);
-  const exec=tools.work.execute;const out=await before({tool:'plugin--alma-flow-v2--work',context:{threadId},args:{...base,action:'cancel',reason:'late'}});
+  const exec=tools.work.execute;const out=await before({tool:'plugin--alma-flow--work',context:{threadId},args:{...base,action:'cancel',reason:'late'}});
   const finish=hooks['chat.subagent.didComplete'];await plugin.dispose();
   assert.equal((await exec(out.args)).ok,false);await finish({threadId,taskId:'i',success:true});
 });
@@ -74,7 +74,7 @@ test('V03 拒绝回执顶层或父线程错配，已结束实例不得无证据�
   for(const mismatch of [{threadId:'wrong'},{parent:{threadId:'wrong'}}]){
     await receive(mismatch);assert.equal((await call('status')).items[0].instance,null);
   }
-  await receive({});await call('done',{attempt,evidence:'checked'});
+  await receive({});await call('plan',{ids:['A'],terminalIds:['A'],authorization:'fixture'});assert((await call('done',{attempt,evidence:'checked'})).ok);
   await call('add',{id:'B',role:'developer',stage:'implement',next:'next',authorization:'demo'});
   const next=(await call('claim',{id:'B'})).item.attempt;
   const resumed={...task,args:{...task.args,resume:'old',prompt:`flow-attempt=${next}\nnext`}};
@@ -102,7 +102,8 @@ test('V06 解锁前可做的任务优先，等待窗口受最早到期和暂停�
   assert.equal((await get()).waitMs,0,'未来检查点本身不能作为回收目标');
   await call('add',{id:'C',role:'researcher',stage:'research',authorization:'local',next:'inspect'});
   const c=(await call('claim',{id:'C'})).item.attempt;
-  await call('start',{id:'C',attempt:c,instance:'another'});
+  const event={tool:'Task',context:{threadId},args:{agent_id:'researcher',prompt:'flow-attempt='+c+'\nverify'}};
+  assert(!(await before(event)).cancel);await hooks['tool.didExecute']({...event,result:{taskId:'another',status:'running'}});
   const due=await get();assert.ok(due.waitMs>0&&due.waitMs<=5000);
   await call('pause',{id:'C',reason:'stop C'});
   await call('pause',{attempt,reason:'user'});assert.equal((await get()).waitMs,0);

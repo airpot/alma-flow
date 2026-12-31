@@ -1,5 +1,8 @@
+import {assignRoute,transition,transitions,designQueue,isAuto} from './transitions.mjs?v=3.2.0&r=state1';
+export {designQueue};
 import { createHash, randomUUID } from 'node:crypto';
-import {portfolio} from './portfolio.mjs?v=2.6.0';
+import {assessContinuity} from './continuity.mjs?v=3.2.0&r=state1';
+import {portfolio} from './portfolio.mjs?v=3.2.0';
 
 /*
  * createLedger(store)(threadId, input) -> JSON response.
@@ -25,13 +28,14 @@ import {portfolio} from './portfolio.mjs?v=2.6.0';
  * Optional store.exclusive(run) wraps each operation; its implementation owns
  * cross-process coordination. The store must durably replace each value on set.
  */
-const ownersKey = 'alma-flow-v2:owners';
-const locksKey = 'alma-flow-v2:locks';
+const ownersKey = 'alma-flow:owners';
+const locksKey = 'alma-flow:locks';
 const lockKey = (project, resource) => JSON.stringify([project, resource]);
-const threadKey = id => `alma-flow-v2:thread:${encodeURIComponent(id)}`;
+const threadKey = id => `alma-flow:thread:${encodeURIComponent(id)}`;
 let queue = Promise.resolve();
 const nonempty = x => typeof x === 'string' && x.trim().length > 0;
 const active = new Set(['CLAIMED', 'DISPATCHED', 'RUNNING', 'WAITING', 'UNKNOWN']);
+const roles = new Set(['designer', 'product-manager', 'developer', 'researcher', 'operator', 'planner', 'evaluator', 'product-leader', 'product-designer', 'project-manager', 'qa-delivery', 'main']);
 const validTime = x => {
   if (typeof x !== 'string' || !/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d+)?(?:Z|[+-]\d\d:\d\d)$/.test(x) || !Number.isFinite(Date.parse(x))) return false;
   const [year, month, day] = x.slice(0, 10).split('-').map(Number);
@@ -41,6 +45,12 @@ const validTime = x => {
 const shortRef = x => typeof x === 'string' && x.trim().length > 0 && x.length <= 256 && /^[\p{L}\p{N} ._:\\/@#-]+$/u.test(x) && !/\b(?:token|pass\x77ord|secret|authorization)\s*[:=]/i.test(x);
 const terminal = new Set(['DONE', 'CANCELLED']);
 const clone = x => JSON.parse(JSON.stringify(x));
+function completeAuto(item, at) {
+  const record=item.attempts.find(a=>a.attempt===item.attempt);
+  const evidence='宿主回执 '+item.instance;
+  item.origin='auto'; item.status='DONE'; item.evidence=evidence; item.needsCheck=false; item.updatedAt=at;
+  if(record){record.evidence=evidence;record.receiptAt=at;record.completedAt=at;}
+}
 const fail = error => ({ ok: false, error });
 const key = (project, goal) => JSON.stringify([project, goal]);
 
@@ -92,10 +102,11 @@ function validSignoff(group, req, input) {
   });
 }
 
+const released=i=>i.status==='DONE'&&!i.needsCheck&&!i.attemptInvalidated&&!(i.route?.attempt===i.attempt&&i.route?.version===i.version&&i.route?.decision==='blocked');
 function syncDependencies(group, now) {
   for (const item of group.items) {
     if (!['READY', 'PENDING'].includes(item.status)) continue;
-    const ready = item.depends.every(id => group.items.some(x => x.id === id && x.status === 'DONE'));
+    const ready = item.depends.every(id => group.items.some(x => x.id === id && released(x)));
     if (!ready) { item.status = 'PENDING'; item.readyAt = null; }
     else if (item.status === 'PENDING') { item.status = 'READY'; item.readyAt = now; }
   }
@@ -122,18 +133,19 @@ function advice(groups, locks = {}) {
   for (const g of groups) for (const item of g.items) {
     const lock = item.resource && locks[lockKey(g.project, item.resource)];
     const orphan = lock && lock.threadId === g.threadId && lock.goal === g.goal && lock.id === item.id && (!item.holdsResource || lock.attempt !== item.attempt);
-    if (item.status === 'DONE' && !orphan) continue;
+    if (!orphan && (item.status === 'DONE' || (g.supersededPlan&&item.status==='CANCELLED'&&!item.needsCheck&&!item.holdsResource))) continue;
     let kind, reason = item.reason || '';
     if (orphan) { kind = 'check'; reason = 'orphan lock: verify the original attempt and unresolved writes before unlock'; }
     else if (item.status === 'CANCELLED') {
       kind = item.needsCheck ? 'check' : 'blocked';
     } else if (item.status === 'UNKNOWN') kind = 'check';
     else if (item.status === 'PAUSED' || item.status === 'BLOCKED') kind = 'blocked';
+    else if (item.status === 'WAITING' && item.observed) kind = 'check';
     else if (item.status === 'WAITING') kind = !Number.isFinite(Date.parse(item.checkAt)) || Date.parse(item.checkAt) <= Date.now() ? 'check' : 'waiting';
     else if (item.status === 'RUNNING' && item.observed) kind = 'check';
     else if (active.has(item.status)) kind = 'inflight';
     else {
-      const missing = item.depends.filter(id => !g.items.some(x => x.id === id && x.status === 'DONE'));
+      const missing = item.depends.filter(id => !g.items.some(x => x.id === id && released(x)));
       const holder = item.resource && locks[lockKey(g.project, item.resource)];
       if (!nonempty(item.authorization)) { kind = 'blocked'; reason = 'authorization required'; }
       else if (missing.length) { kind = 'waiting'; reason = `dependencies: ${missing.join(', ')}`; }
@@ -145,7 +157,7 @@ function advice(groups, locks = {}) {
   return { items, next };
 }
 
-export function createLedger(store) {
+export function createLedger(store, { strict = false } = {}) {
   if (!store || typeof store.get !== 'function' || typeof store.set !== 'function') throw new TypeError('store.get and store.set are required');
   return (threadId, input) => {
     const run = async () => {
@@ -162,6 +174,7 @@ export function createLedger(store) {
       let state = await store.get(threadKey(threadId), { groups: [] });
       state = clone(state);
       for (const g of state.groups) {
+        if (action === 'enroll' && (g.project !== project || g.goal !== goal)) continue;
         g.threadId = threadId;
         for (const item of g.items) {
           item.attempts ??= []; item.depends ??= [];
@@ -169,7 +182,7 @@ export function createLedger(store) {
         }
       }
       const visibleGroups = state.groups.filter(g => owners[key(g.project, g.goal)] === threadId);
-      for (const g of visibleGroups) syncDependencies(g, new Date().toISOString());
+      for (const g of visibleGroups) if (action !== 'enroll' || (g.project === project && g.goal === goal)) syncDependencies(g, new Date().toISOString());
       let group = scope && visibleGroups.find(g => g.project === project && g.goal === goal);
       const receiptAdvice = () => {
         const result = advice([group], locks);
@@ -180,6 +193,35 @@ export function createLedger(store) {
       const checked=groups=>groups.flatMap(g=>currentRequirements(g).map(r=>({
         ...requirementView(g,r),receipt:r.signoff?.attempt??null
       })));
+      const jobState=strict&&['phase','stages','status','close','done','reconcile','revise','reassign','unlock','claim'].includes(action)
+        ?await store.get('jobs:'+threadId,{pending:[],acknowledged:[]}):{pending:[],acknowledged:[]};
+      const attached=(g,j)=>g.project===j.project&&g.goal===j.goal;
+      const pending=jobState.pending.filter(j=>visibleGroups.some(g=>attached(g,j)));
+      if(group&&pending.some(j=>attached(group,j)&&j.id===id)&&['done','reconcile','revise','reassign','unlock','claim'].includes(action))return fail('尚有后台命令待核实，先查询 board 和 BashOutput');
+      if(group&&(action==='done'||(action==='reconcile'&&input.reason==='done'))&&jobState.acknowledged.some(j=>attached(group,j)&&j.id===id&&j.attempt===input.attempt&&j.status!=='check'))return fail('后台执行失败或结果不明，请核对后按失败处理');
+      if(action==='plan'||action==='close'){
+        if(!group||!nonempty(input.version))return fail('请先登记当前目标的首个工作项和版本');
+        const at=new Date().toISOString();
+        if(action==='plan'){
+          const ids=input.ids,terminalIds=input.terminalIds??[];
+          if(!nonempty(input.authorization)||!Array.isArray(ids)||!ids.length||ids.length>500||!ids.every(shortRef)||new Set(ids).size!==ids.length||!Array.isArray(terminalIds)||!terminalIds.every(x=>ids.includes(x))||group.items.some(i=>!ids.includes(i.id)))return fail('清单须覆盖已登记工作，终点必须在清单内');
+          if(group.plan&&group.plan.ids.some(x=>!ids.includes(x))&&!nonempty(input.reason))return fail('缩减已声明范围需要变更依据');
+          group.plan={project,goal,ids,terminalIds,version:input.version,closed:false,updatedAt:at,terminalAuthorization:terminalIds.length?input.authorization:null};
+        }else{
+          if(!group.plan||group.plan.version!==input.version||!nonempty(input.evidence))return fail('收口需要当前清单、版本和最终证据');
+          const candidate={...group.plan,closed:true};
+          const continuity=assessContinuity({ok:true,...advice([group],locks),requirements:checked([group]),plans:[candidate],jobs:pending.filter(j=>attached(group,j))});
+          if (strict) {
+            const routes=transitions({...advice([group],locks),plans:[group.plan]});
+            for(const row of routes.filter(r=>['required','blocked','due','blocked_child','failed_review'].includes(r.kind)))continuity.missing.push({project,goal,id:row.id,reason:'route_'+row.kind});
+            if (continuity.missing.length) continuity.canClose = false;
+          }
+          if(!continuity.canClose)return {ok:false,error:'仍有未核实工作，不能收口',continuity};
+          group.plan={...candidate,closedAt:at,evidence:input.evidence};
+        }
+        await store.set(threadKey(threadId),state);
+        return {ok:true,plan:group.plan,...receiptAdvice()};
+      }
       if(action==='portfolio'){
         if(!group)return fail('需要当前会话拥有的目标');
         const groups=visibleGroups.filter(g=>g.project===project);
@@ -189,6 +231,7 @@ export function createLedger(store) {
       if (action === 'status') {
         const groups = group ? [group] : scope ? [] : visibleGroups;
         const result = { ok: true, ...advice(groups, locks) };
+        if(strict){result.plans=groups.flatMap(g=>g.plan?[g.plan]:[]);result.jobs=pending.filter(j=>groups.some(g=>attached(g,j)));result.transitions=transitions(result);result.designQueue=designQueue(result);}
         const requirements=checked(groups);
         if(requirements.length)result.requirements=requirements.map(({receipt,...entry})=>entry);
         if(input.withCatalog){
@@ -200,22 +243,55 @@ export function createLedger(store) {
         }
         return result;
       }
+      if (action==='reconcileAuto') {
+        if(!strict||!group)return fail('strict current goal required');
+        let reconciled=0; const now=new Date().toISOString();
+        for(const item of group.items){
+          const o=item.observed, record=item.attempts.find(a=>a.attempt===item.attempt);
+          if(isAuto(item)&&item.status==='RUNNING'&&o?.reason==='succeeded'&&o.attempt===item.attempt&&o.instance===item.instance&&nonempty(item.instance)&&record?.version===item.version&&record.instance===item.instance&&!item.attemptInvalidated){completeAuto(item,now);reconciled++;}
+        }
+        if(reconciled){syncDependencies(group,now);await store.set(threadKey(threadId),state);}
+        return {ok:true,reconciled};
+      }
       if (!nonempty(id)) return fail('id required');
-      if (action === 'add') {
+      if (['add','enroll','seed'].includes(action)) {
+        const enrolling = action !== 'add';
+        if(action==='seed'&&(group||input.role!=='project-manager'||id!=='intake'))return fail('fresh intake required');
+        if(enrolling&&visibleGroups.some(g=>g!==group&&!g.plan?.closed&&(g.plan||g.items.some(i=>!terminal.has(i.status)||i.needsCheck||i.holdsResource))))return fail('active goal already exists');
+        if (enrolling && (!strict || input.version !== 'auto1' || ![project, goal, id].every(shortRef) || !nonempty(input.authorization) || Object.keys(input).some(k => !['action', 'project', 'goal', 'version', 'id', 'role', 'stage', 'next', 'authorization'].includes(k)))) return fail('strict automatic enrollment requires independent authorized fields');
         if (!nonempty(input.role) || !nonempty(input.stage) || !nonempty(input.next) || !nonempty(input.version)) return fail('role, stage, next and version required');
+        if (strict && !roles.has(input.role)) return fail('invalid role');
         if (input.depends !== undefined && (!Array.isArray(input.depends) || input.depends.some(x => !nonempty(x)))) return fail('depends must be an array of task IDs');
         if (input.resource !== undefined && !nonempty(input.resource)) return fail('resource must be a nonempty string');
         if (input.binding !== undefined && (!input.binding || typeof input.binding !== 'object' || Array.isArray(input.binding) || Object.entries(input.binding).some(([k, v]) => !['workspace', 'host', 'root', 'baseline', 'candidate'].includes(k) || !shortRef(v)))) return fail('binding requires short declarations');
         if (!group && state.groups.some(g => g.project === project && g.goal === goal)) return fail('inactive group exists');
+        if (enrolling && group && (!group.plan || group.plan.automatic !== true || group.plan.closed !== false || group.plan.version !== input.version || group.plan.project !== project || group.plan.goal !== goal || !Array.isArray(group.plan.ids) || !Array.isArray(group.plan.terminalIds) || group.plan.terminalIds.length || group.items.some(x => x.status === 'PAUSED' || x.version !== input.version) || group.items.length !== group.plan.ids.length || group.items.some(x => !group.plan.ids.includes(x.id)))) return fail('automatic group is not extendable');
         if (!group) group = { project, goal, items: [] };
         if (group.items.some(x => x.id === id)) return fail('task already exists');
         const depends = [...new Set(input.depends || [])];
         if (depends.includes(id) || depends.some(d => !group.items.some(x => x.id === d))) return fail('dependencies must be existing tasks');
         const now = new Date().toISOString();
-        const item = { id, role: input.role, stage: input.stage, next: input.next, version: input.version, authorization: input.authorization ?? null, binding: input.binding ?? null, depends, resource: input.resource || null, status: 'PENDING', attempt: null, instance: null, evidence: null, reason: null, checkAt: null, holdsResource: false, needsCheck: false, createdAt: now, readyAt: null, updatedAt: now, attempts: [] };
+        const item = { id, role: input.role, stage: input.stage, next: input.next, version: input.version, authorization: input.authorization ?? null, origin: action === 'enroll' && input.authorization === '仅跟踪当前会话已有操作，不新增授权' && ['任务执行','后台执行','接续核查'].includes(input.stage) ? 'auto' : 'formal', binding: input.binding ?? null, depends, resource: input.resource || null, status: 'PENDING', attempt: null, instance: null, evidence: null, reason: null, checkAt: null, holdsResource: false, needsCheck: false, createdAt: now, readyAt: null, updatedAt: now, attempts: [] };
         group.threadId = threadId;
+        if (enrolling) {
+          group.plan ??= { automatic: true, project, goal, version: input.version, ids: [], terminalIds: [], closed: false, updatedAt: now };
+          group.plan.ids.push(id); group.plan.updatedAt = now;
+        } else if (group.plan) { group.plan.closed = false; delete group.plan.automatic; }
         group.items.push(item);
         syncDependencies(group, now);
+        // An explicit goal can supersede only a pristine, never claimed, auto-created intake.
+        if(strict&&action==='add'&&input.replaceIntake){
+          const draft=visibleGroups.find(g=>g.goal===input.replaceIntake&&g!==group&&g.plan?.automatic&&!g.plan.closed);
+          const first=draft?.items[0];
+          if(draft?.items.length===1&&first.id==='intake'&&first.status==='READY'&&!first.attempts.length&&!first.resource&&!draft.requirements?.length){
+            first.status='CANCELLED';first.reason='已由明确的工作清单接管';first.updatedAt=now;
+            draft.supersededPlan={...draft.plan,at:now};delete draft.plan;
+          }
+        }
+        if (action==='enroll') {
+          item.status = 'CLAIMED'; item.attempt = randomUUID(); item.attemptInvalidated = false;
+          item.attempts.push({ attempt: item.attempt, version: item.version, authorization: item.authorization, binding: item.binding ?? null, readyAt: item.readyAt, claimedAt: now, dispatchedAt: null, startedAt: null, completedAt: null, receiptAt: null, nextAt: null, actualStart: null, actualEnd: null, actualSource: null, instance: null, evidence: null, next: item.next, checkAt: null });
+        }
         if (!state.groups.includes(group)) state.groups.push(group);
         if (!Object.hasOwn(owners, scope)) {
           owners[scope] = threadId;
@@ -236,6 +312,7 @@ export function createLedger(store) {
         }
         if (previous ? input.previousVersion !== previous.version : input.previousVersion !== undefined) return fail('previousVersion mismatch');
         const req = { id, version: input.version, title: input.title, criteria: input.criteria, depends: [...input.depends], authorization: input.authorization, signoff: null, updatedAt: new Date().toISOString() };
+        if(group.plan)group.plan.closed=false;
         group.requirements ??= []; group.requirements.push(req);
         await store.set(threadKey(threadId), state);
         return { ok: true, requirement: requirementView(group, req) };
@@ -256,14 +333,39 @@ export function createLedger(store) {
       const exact = () => nonempty(input.attempt) && input.attempt === item.attempt && input.version === item.version;
       const needs = fields => fields.every(f => nonempty(input[f]));
       const patch = () => { for (const f of ['next', 'reason', 'checkAt', 'evidence', ...(['start','reconcile'].includes(action)?['instance']:[])]) if (input[f] !== undefined) item[f] = input[f]; };
+      if (action==='route'||action==='routeDesign') {
+        if(input.decision==='blocked'&&group.items.some(x=>x.depends.includes(id)&&active.has(x.status)))return fail('先核查已启动的后继再登记阻塞');
+        if(!strict||!exact()||!assignRoute(group,item,input,{roles,validTime,safe:safeRequirementText}))return fail('去向不匹配。核对原版本和认领、有授权的后继，或提供阻塞负责人、时间和依据。');
+        await store.set(threadKey(threadId),state);
+        return {ok:true,item,...receiptAdvice()};
+      }
       if (action === 'done' && item.status === 'DONE' && exact() && nonempty(input.evidence) && input.evidence === item.evidence) return { ok: true, duplicate: true, item, ...receiptAdvice() };
+      if(action==='observe'&&isAuto(item)&&item.status==='DONE'&&exact()&&item.observed?.reason===input.reason&&item.observed.instance===input.instance&&item.observed.attempt===input.attempt)return {ok:true,duplicate:true,item,...receiptAdvice()};
       const wasHolding = item.holdsResource;
+      const heldAttempt = item.attempt;
+      const stages=item.attempts.find(r=>r.attempt===item.attempt)?.phases;
+      if(stages?.some(p=>p.state!=='verified')&&(action==='done'||action==='reconcile'&&input.reason==='done'))return fail('仍有未核实的执行阶段');
+      const currentRecord = () => item.attempts.find(x => x.attempt === item.attempt);
+      const bound = () => {
+        const r = currentRecord();
+        return r && r.version === item.version && !item.attemptInvalidated && r.trustedBinding === true && nonempty(item.instance) && r.instance === item.instance && (item.role === 'main' ? item.instance === threadId : !!r.dispatchedAt);
+      };
+      const completed = () => bound() && (item.role === 'main' || (item.observed?.reason === 'succeeded' && item.observed.attempt === item.attempt && item.observed.instance === item.instance));
       const now = new Date().toISOString();
       if (input.timing !== undefined && ['start', 'observe'].includes(action)) {
         const t = input.timing;
         if (!t || typeof t !== 'object' || Array.isArray(t) || !shortRef(t.source) || !Object.keys(t).every(k => ['start', 'end', 'source'].includes(k)) || (!t.start && !t.end) || (t.start !== undefined && !validTime(t.start)) || (t.end !== undefined && !validTime(t.end)) || (t.start && t.end && Date.parse(t.start) > Date.parse(t.end))) return fail('valid trusted timing and source required');
         const r = item.attempts.find(x => x.attempt === item.attempt);
         if (r && ((r.actualSource && r.actualSource !== t.source) || (r.actualStart && t.start && r.actualStart !== t.start) || (r.actualEnd && t.end && r.actualEnd !== t.end) || ((t.start || r.actualStart) && (t.end || r.actualEnd) && Date.parse(t.start || r.actualStart) > Date.parse(t.end || r.actualEnd)))) return fail('conflicting timing');
+      }
+      if(strict&&(action==='done'||action==='reconcile'&&input.reason==='done')&&exact()&&completed()){
+        const next=transition({...item,project,goal},group.items,group.plan);
+        if(['required','due'].includes(next.kind)){
+          if(item.role==='main'&&nonempty(input.evidence)&&['RUNNING','WAITING','UNKNOWN'].includes(item.status)&&!currentRecord().awaitingRoute){
+            currentRecord().awaitingRoute=true;await store.set(threadKey(threadId),state);
+          }
+          return {ok:false,code:'route_required',error:'完成前必须登记有授权的后继，或用 route 登记限时阻塞或明确终点。普通 next 文本无效。',handoff:next};
+        }
       }
       if (action === 'unlock') {
         const lk = lockKey(project, item.resource);
@@ -277,6 +379,7 @@ export function createLedger(store) {
         return { ok: true, item, ...receiptAdvice() };
       } else if (action === 'claim') {
         if (input.version !== item.version) return fail('version mismatch');
+        if (strict && !roles.has(item.role)) return fail('invalid role');
         const suggestion = advice([group], locks).next.find(x => x.id === id);
         if (!suggestion || suggestion.kind !== 'ready') return fail('task not ready');
         const previous=item.attempts.find(a=>a.attempt===item.attempt);
@@ -290,8 +393,24 @@ export function createLedger(store) {
       } else if (action === 'dispatch') {
         const record = item.attempts.find(x => x.attempt === item.attempt);
         const lock = item.resource && locks[lockKey(project, item.resource)];
+        if(strict&&item.depends.some(id=>!group.items.some(x=>x.id===id&&released(x))))return fail('前项尚未放行');
+        if (strict && item.role === 'main') return fail('main cannot dispatch');
         if (!exact() || item.status !== 'CLAIMED' || input.role !== item.role || !record || record.version !== item.version || item.attemptInvalidated || !nonempty(item.authorization) || (item.resource && (!item.holdsResource || !lock || lock.threadId !== threadId || lock.goal !== goal || lock.id !== id || lock.attempt !== item.attempt))) return fail('current claimed attempt and matching role required');
         item.status = 'DISPATCHED'; record.dispatchedAt = now;
+      } else if(action==='stages'||action==='phase'){
+        const record=currentRecord();
+        if(!strict||!exact()||!bound()||item.role!=='main'||!['RUNNING','WAITING'].includes(item.status)||item.needsCheck)return fail('仅当前主控执行项可记录阶段');
+        const runs=[...jobState.pending,...jobState.acknowledged].filter(j=>attached(group,j)&&j.id===id&&j.attempt===item.attempt&&j.version===item.version);
+        if(action==='stages'){
+          const ids=input.ids;
+          if(runs.length||stages||!needs(['authorization'])||!Array.isArray(ids)||!ids.length||ids.length>50||new Set(ids).size!==ids.length||!ids.every(shortRef))return fail('启动前声明唯一阶段清单');
+          record.phases=ids.map(id=>({id,state:'pending'}));
+        }else{
+          if(!stages||runs.length!==1||!nonempty(input.bashId)||runs[0].bashId!==input.bashId||!safeRequirementText(input.evidence)||stages.some(p=>p.evidence===input.evidence))return fail('核对原执行编号和独立阶段证据');
+          const phase=stages.find(p=>p.state==='pending');
+          if(!phase||phase.id!==input.stage)return fail('按登记顺序核实阶段');
+          Object.assign(phase,{state:'verified',evidence:input.evidence,verifiedAt:now,bashId:input.bashId});
+        }
       } else if (action === 'checkpoint') {
         if(input.instance!==undefined)return fail('checkpoint cannot rebind an instance');
         const record = item.attempts.find(x => x.attempt === item.attempt);
@@ -310,28 +429,57 @@ export function createLedger(store) {
         if (item.status === 'BLOCKED' && (item.needsCheck || !needs(['evidence']))) return fail('reconcile and evidence required');
         item.status = item.needsCheck ? 'UNKNOWN' : 'READY'; item.reason = null; item.authorization = input.authorization; patch();
       } else if (action === 'revise') {
+        if (strict && input.role !== undefined && input.role !== item.role) return fail('use reassign to change role');
         if (terminal.has(item.status) && item.status !== 'DONE') return fail('cancelled task cannot be revised');
         if (!needs(['version', 'reason', 'next']) || input.version === item.version) return fail('new version, reason and next required');
+        if(group.plan)group.plan.closed=false;
         item.version = input.version; item.evidence = null; item.authorization = null;
         invalidateDependants(group, id);
         if (active.has(item.status) || item.holdsResource || item.needsCheck) { item.needsCheck = true; if (item.status !== 'PAUSED') item.status = 'UNKNOWN'; }
         else if (item.status !== 'PAUSED') item.status = 'READY';
         patch();
+      } else if (action === 'reassign') {
+        const record = currentRecord();
+        const lock = item.resource && locks[lockKey(project, item.resource)];
+        const claimed = item.status === 'CLAIMED';
+        if (input.version !== item.version || !needs(['role', 'reason', 'authorization']) || !roles.has(input.role) || item.needsCheck ||
+            (!claimed && (!['READY', 'PENDING'].includes(item.status) || item.holdsResource || lock || record?.dispatchedAt || record?.startedAt || item.instance)) ||
+            (claimed && (!exact() || !record || record.version !== item.version || record.dispatchedAt || record.startedAt || item.instance ||
+              (item.resource && (!item.holdsResource || !lock || lock.threadId !== threadId || lock.goal !== goal || lock.id !== id || lock.attempt !== item.attempt))))) return fail('safe undispatched task and current authorization required');
+        if (record) { record.role ??= item.role; record.reassignedAt = now; record.reassignReason = input.reason; }
+        item.reassignments ??= [];
+        item.reassignments.push({ from: item.role, role: input.role, version: item.version, attempt: item.attempt, reason: input.reason, authorization: input.authorization, at: now });
+        item.role = input.role; item.authorization = input.authorization; item.reason = input.reason;
+        item.attempt = null; item.instance = null; item.evidence = null; item.holdsResource = false; item.checkAt = null;
+        delete item.observed;
+        item.status = 'PENDING';
+
       } else if (action === 'reconcile') {
         if (!(['UNKNOWN', 'WAITING', 'BLOCKED'].includes(item.status) || (item.status === 'CANCELLED' && item.needsCheck)) || !exact() || !needs(['evidence', 'reason']) || !['not_started', 'running', 'done', 'failed'].includes(input.reason)) return fail('reconciliation requires matching attempt, version, evidence and disposition');
         const attemptRecord = item.attempts.find(x => x.attempt === item.attempt);
         const stale = !attemptRecord || attemptRecord.version !== item.version || item.attemptInvalidated;
         if (stale && input.reason === 'running') return fail('stale attempt cannot continue under current acceptance');
         if (input.reason === 'running' && !needs(['instance'])) return fail('instance required');
+        if (strict && input.reason === 'running' && (!bound() || input.instance !== item.instance)) return fail('running requires the existing trusted binding');
+        if (strict && input.instance !== undefined && input.instance !== item.instance) return fail('cannot rebind an instance');
+        if (strict && input.reason === 'done' && !completed()) return fail('trusted successful attempt required');
         if (input.reason !== 'running' && !needs(['next'])) return fail('next required');
         const cancelled = item.status === 'CANCELLED';
         patch(); item.needsCheck = input.reason === 'running' && cancelled;
         if (!cancelled) item.status = stale && input.reason === 'done' ? 'READY' : { not_started: 'READY', running: 'RUNNING', done: 'DONE', failed: 'BLOCKED' }[input.reason];
         if (stale && input.reason === 'done') item.evidence = null;
         if (input.reason !== 'running') item.holdsResource = false;
+      } else if (action === 'correctAutoTerminal') {
+        const state=await store.get('jobs:'+threadId,{pending:[],acknowledged:[]});
+        const rows=[...state.pending,...state.acknowledged].filter(j=>j.project===project&&j.goal===goal&&j.id===id&&j.version===item.version&&j.attempt===item.attempt&&j.bashId===input.bashId);
+        if(!strict||!isAuto(item)||item.role!=='main'||item.status!=='DONE'||!exact()||!bound()||input.instance!==item.instance||!nonempty(input.bashId)||rows.length!==1||rows[0].status!=='failed'||!Number.isInteger(rows[0].exitCode)||rows[0].exitCode===0||!rows[0].finishedAt)return fail('matching failed terminal evidence required');
+        item.observationConflicts??=[];
+        item.observationConflicts.push({observed:item.observed,evidence:item.evidence,at:now,bashId:input.bashId,exitCode:rows[0].exitCode});
+        item.observed={at:now,reason:'failed',attempt:item.attempt,instance:item.instance};
+        item.status='UNKNOWN';item.needsCheck=true;item.evidence=null;
       } else if (action === 'observe') {
         const record = item.attempts.find(x => x.attempt === item.attempt);
-        if (item.status !== 'RUNNING' || !exact() || !needs(['instance']) || input.instance !== item.instance || !record || record.version !== item.version || item.attemptInvalidated || !['succeeded', 'failed'].includes(input.reason)) return fail('observation requires current running attempt, version, instance and reason');
+        if (!(item.status === 'RUNNING' || (strict && item.status === 'WAITING')) || !exact() || !needs(['instance']) || input.instance !== item.instance || !record || record.version !== item.version || item.attemptInvalidated || !['succeeded', 'failed'].includes(input.reason) || (strict && !bound())) return fail('observation requires current running attempt, version, instance and reason');
         // A resumed Alma agent retains taskId. Only the marked Task result carries an attempt.
         if (!input.boundReceipt && state.groups.some(g=>g.items.some(other=>
           (other.attempt!==item.attempt && other.instance===item.instance) ||
@@ -342,9 +490,16 @@ export function createLedger(store) {
           return { ok: true, duplicate: true, item, ...receiptAdvice() };
         }
         item.observed = { at: now, reason: input.reason, attempt: input.attempt, instance: input.instance };
+        if(strict&&isAuto(item)&&input.reason==='succeeded')completeAuto(item,now);
       } else if (['start', 'wait', 'done', 'block', 'unknown'].includes(action)) {
         if (!exact()) return fail('attempt or version mismatch');
         if (!['CLAIMED', 'DISPATCHED', 'RUNNING', 'WAITING'].includes(item.status)) return fail('event not allowed in current state');
+        if (strict && action === 'start') {
+          const r = currentRecord();
+          if (!r || r.version !== item.version || item.attemptInvalidated || (item.role === 'main' ? input.instance !== threadId : input.trustedTask !== true || (item.status !== 'RUNNING' && (item.status !== 'DISPATCHED' || !r.dispatchedAt)))) return fail('trusted dispatched start required');
+        }
+        if (strict && action === 'wait' && !bound()) return fail('wait requires trusted binding');
+        if (strict && action === 'done' && !completed()) return fail('trusted successful attempt required');
         if (action === 'start' && item.status === 'RUNNING' && needs(['instance']) && input.instance === item.instance) return { ok: true, duplicate: true, item, ...receiptAdvice() };
         if (action === 'start' && (!needs(['instance']) || !['CLAIMED', 'DISPATCHED'].includes(item.status))) return fail('start requires claimed attempt and instance');
         if (action === 'done' && !needs(['evidence'])) return fail('evidence required');
@@ -352,15 +507,20 @@ export function createLedger(store) {
         if (action === 'wait' && (!needs(['checkAt']) || !Number.isFinite(Date.parse(input.checkAt)))) return fail('valid checkAt required');
         item.status = { start: 'RUNNING', wait: 'WAITING', done: 'DONE', block: 'BLOCKED', unknown: 'UNKNOWN' }[action];
         patch();
+        if (strict && action === 'start') currentRecord().trustedBinding = true;
         if (action === 'done') item.holdsResource = false;
         if (action === 'unknown') item.needsCheck = true;
         if (action === 'block') item.needsCheck = true;
       } else return fail('unknown action');
-      if (['wait', 'done', 'block', 'unknown', 'reconcile', 'pause', 'cancel', 'revise'].includes(action)) delete item.observed;
+      const clearObservation = strict ? ['done', 'revise'].includes(action) || (action === 'reconcile' && input.reason !== 'running')
+        : ['wait', 'done', 'block', 'unknown', 'reconcile', 'pause', 'cancel', 'revise'].includes(action);
+      if (clearObservation) delete item.observed;
       item.updatedAt = now;
       if (item.status === 'READY') item.readyAt = now;
       const record = item.attempts.find(x => x.attempt === item.attempt);
       if (record) {
+        if(action==='wait'&&!record.waitingSince)record.waitingSince=now;
+        if(record.waitingSince&&item.status!=='WAITING'){record.waitedMs=(record.waitedMs??0)+Date.parse(now)-Date.parse(record.waitingSince);delete record.waitingSince;}
         if (action === 'start') record.startedAt = now;
         if (item.instance) record.instance ??= item.instance;
         if (['done', 'block', 'unknown', 'wait', 'reconcile'].includes(action)) record.receiptAt = now;
@@ -381,7 +541,7 @@ export function createLedger(store) {
       await store.set(threadKey(threadId), state);
       if (wasHolding && !item.holdsResource && item.resource) {
         const lk = lockKey(project, item.resource);
-        if (locks[lk]?.attempt === item.attempt && locks[lk]?.threadId === threadId) { delete locks[lk]; await store.set(locksKey, locks); }
+        if (locks[lk]?.attempt === heldAttempt && locks[lk]?.threadId === threadId) { delete locks[lk]; await store.set(locksKey, locks); }
       }
       return { ok: true, item, ...receiptAdvice() };
     };
