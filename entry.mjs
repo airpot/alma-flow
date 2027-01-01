@@ -37,7 +37,7 @@ function intent(raw){
   return 'none';
 }
 export function createEntry({store,ledger,control,stopped,context}){
-  const queue=new Map(),skipped=new Set();
+  const queue=new Map(),skipped=new Set(),feedbackSeen=new Map();
   function serial(id,fn){
     const work=(queue.get(id)??Promise.resolve()).then(fn,fn);queue.set(id,work);
     const clear=()=>{if(queue.get(id)===work)queue.delete(id)};
@@ -49,6 +49,7 @@ export function createEntry({store,ledger,control,stopped,context}){
   async function message(input){
     if(!main(input)||stopped())return;
     const id=input.threadId,mode=intent(input.content);
+    if(mode==='pause'||mode==='skip')feedbackSeen.delete(id);
     if(mode==='skip'){if(skipped.size>=256)skipped.delete(skipped.values().next().value);skipped.add(id)}else skipped.delete(id);
     if(['skip','none'].includes(mode))return;
     return serial(id,async()=>{
@@ -150,25 +151,31 @@ export function createEntry({store,ledger,control,stopped,context}){
     await save(id,{...current,pending:false,interrupted:true,at:new Date().toISOString()});
     await control.changed(id);
   }
-  async function describe(id,s){
-    const r=await read(id);if(!r||r.paused||skipped.has(id))return;
+  async function describe(id,s,record){
+    const r=record??await read(id);if(!r||r.paused||skipped.has(id))return;
     if(!r.pending&&!s.plans?.some(p=>!p.closed)&&!s.items.some(active)&&!s.jobs?.length)return;
     const open=automatic(s);
     return {interrupted:!!r.interrupted,at:r.at??null,automatic:!!open,next:guide};
   }
   async function feedback(event,out){
     if(!out||stopped()||!main(event.context)||!['Bash','BashOutput','Task','TaskOutput'].includes(event.tool))return;
-    const id=event.context.threadId;if(skipped.has(id))return;
-    const r=await read(id);if(!r||r.paused)return;
-    const s=await state(id),entry=await describe(id,s);if(!entry)return;
-    const result=out.result??event.result;if(!result||typeof result!=='object'||Array.isArray(result))return;
+    const result=out.result??event.result;if(!result||typeof result!=='object'||Array.isArray(result)||Object.hasOwn(result,'flow'))return;
+    const id=event.context.threadId;if(skipped.has(id)){feedbackSeen.delete(id);return}
+    const r=await read(id);if(!r||r.paused){feedbackSeen.delete(id);return}
+    const s=await state(id),entry=await describe(id,s,r);if(!entry){feedbackSeen.delete(id);return}
     const attempt=/^flow-attempt=([\da-f-]{36})/.exec(event.args?.prompt??event.args?.description??'')?.[1];
     const i=s.items.find(x=>attempt?x.attempt===attempt:x.instance&&x.instance===event.args?.task_id);
     const job=s.jobs?.find(j=>j.bashId&&j.bashId===event.args?.bash_id);
-    const row=i??job??s.items.find(x=>x.id==='intake'&&x.status==='READY');
-    const ready=s.next.filter(n=>n.kind==='ready').length,check=s.next.filter(n=>n.kind==='check').length;
-    if(!ready&&!check&&!['Task','TaskOutput'].includes(event.tool))return;
+    const row=i??job??(['Task','TaskOutput'].includes(event.tool)?undefined:s.items.find(x=>x.id==='intake'&&x.status==='READY'));
+    const relevant=s.next.filter(n=>n.kind==='ready'||n.kind==='check');
+    const ready=relevant.filter(n=>n.kind==='ready').length,check=relevant.length-ready;
+    if(!ready&&!check&&!row){feedbackSeen.delete(id);return}
+    const identity=x=>[x.project,x.goal,x.id,x.version,x.attempt];
+    const signature=JSON.stringify([relevant.map(n=>[n.project,n.goal,n.id,n.kind,n.action,n.reason,n.role,n.diagnostic]).sort((a,b)=>JSON.stringify(a).localeCompare(JSON.stringify(b))),row?identity(row):null]);
+    if(feedbackSeen.get(id)===signature)return;
+    if(feedbackSeen.size>=256&&!feedbackSeen.has(id))feedbackSeen.delete(feedbackSeen.keys().next().value);
+    feedbackSeen.set(id,signature);
     out.result={...result,flow:{ready,check,...(row?{project:row.project,goal:row.goal,id:row.id,version:row.version,attempt:row.attempt}:{})}};
   }
-  return {message,prepare,promote,finish,describe,feedback,explicit,dispose(){skipped.clear()}};
+  return {message,prepare,promote,finish,describe,feedback,explicit,dispose(){skipped.clear();feedbackSeen.clear()}};
 }

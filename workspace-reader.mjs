@@ -143,10 +143,11 @@ export async function readWorkspaceBoard(owner,scope,ctx,diagnose=()=>{}) {
       await reader.assertCurrent();
       return result;
     }
-    const slot={key,loading:true};
+    const slot={key,loading:true,lastTrusted:prior?.key===key?prior.lastTrusted:undefined};
     slot.result=(async()=>{
-      const snapshot=await readBusinessSnapshot({...reader,scope});
+      const snapshot=await readBusinessSnapshot({...reader,scope,lastTrustedSnapshot:slot.lastTrusted});
       await reader.assertCurrent();
+      if(snapshot.complete) slot.lastTrusted=snapshot;
       slot.until=Date.now()+30000;
       return snapshot;
     })().finally(()=>{slot.loading=false});

@@ -297,6 +297,7 @@ export function createLedger(store, { strict = false, verifyBusiness } = {}) {
         if (input.binding !== undefined && (!input.binding || typeof input.binding !== 'object' || Array.isArray(input.binding) || Object.entries(input.binding).some(([k, v]) => !['workspace', 'host', 'root', 'baseline', 'candidate'].includes(k) || !shortRef(v)))) return fail('binding requires short declarations');
         if (!group && state.groups.some(g => g.project === project && g.goal === goal)) return fail('inactive group exists');
         if (enrolling && group && (!group.plan || group.plan.automatic !== true || group.plan.closed !== false || group.plan.version !== input.version || group.plan.project !== project || group.plan.goal !== goal || !Array.isArray(group.plan.ids) || !Array.isArray(group.plan.terminalIds) || group.plan.terminalIds.length || group.items.some(x => x.status === 'PAUSED' || x.version !== input.version) || group.items.length !== group.plan.ids.length || group.items.some(x => !group.plan.ids.includes(x.id)))) return fail('automatic group is not extendable');
+        if (action === 'add' && group?.plan?.automatic === true && (group.plan.closed !== false || group.plan.version !== input.version || group.plan.project !== project || group.plan.goal !== goal || !Array.isArray(group.plan.ids) || !Array.isArray(group.plan.terminalIds) || group.plan.terminalIds.length || group.items.some(x => x.status === 'PAUSED' || x.version !== input.version) || group.items.length !== group.plan.ids.length || new Set(group.plan.ids).size !== group.plan.ids.length || group.items.some(x => !group.plan.ids.includes(x.id)))) return fail('automatic plan is not extendable');
         if (!group) group = { project, goal, items: [] };
         if (group.items.some(x => x.id === id)) return fail('task already exists');
         const depends = [...new Set(input.depends || [])];
@@ -309,7 +310,8 @@ export function createLedger(store, { strict = false, verifyBusiness } = {}) {
           group.plan ??= { automatic: true, project, goal, version: input.version, ids: [], terminalIds: [], closed: false, updatedAt: now, ...(action === 'enroll' && verifyBusiness === undefined ? { standaloneEnrollment: [] } : {}) };
           if (action === 'enroll' && verifyBusiness === undefined && Array.isArray(group.plan.standaloneEnrollment) && !group.items.some(x => x.businessId)) group.plan.standaloneEnrollment.push(id);
           group.plan.ids.push(id); group.plan.updatedAt = now;
-        } else if (group.plan) { group.plan.closed = false; delete group.plan.automatic; }
+        } else if (group.plan?.automatic === true) { item.explicitAdd = true; group.plan.ids.push(id); group.plan.updatedAt = now; }
+        else if (group.plan) { group.plan.closed = false; }
         group.items.push(item);
         syncDependencies(group, now);
         // An explicit goal can supersede only a pristine, never claimed, auto-created intake.
@@ -366,7 +368,7 @@ export function createLedger(store, { strict = false, verifyBusiness } = {}) {
       if (strict && group.plan?.automatic === true && !item.businessId && item.origin === 'formal' && ['claim','dispatch'].includes(action)) {
         const intake = item.id === 'intake' && item.role === 'project-manager' && item.intakeSeed === true;
         const standalone = verifyBusiness === undefined && Array.isArray(group.plan.standaloneEnrollment) && group.plan.standaloneEnrollment.includes(item.id) && !group.items.some(x => x.businessId);
-        if (!intake && !standalone) return fail('business card requires a distinct mapped work id');
+        if (!intake && !standalone && !item.explicitAdd) return fail('business card requires a distinct mapped work id');
       }
       if (item.businessId && ['reassign','revise'].includes(action)) return fail('mapped task role cannot change');
       if (item.businessId && ['claim','dispatch'].includes(action)) {

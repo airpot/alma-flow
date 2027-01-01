@@ -22,7 +22,7 @@ export function createAutonomy({store, inspect, send, recover, now = Date.now} =
   });
   const account = (state, owner) => state.owners.find(x=>x.owner === owner);
   const current = a => a?.grants[a.current];
-  const view = g => { if(!g) return null; const {limit,expiresAt,...rest}=g; return rest; };
+  const view = g => { if(!g) return null; const {limit,expiresAt,...rest}=g; return g.reason==='stopped'?{...rest,stoppedReview:{status:'pending',releaseCondition:'verify original stop intent and current authorization before recovery'}}:rest; };
   const stop = async (owner, index, reason) => tx(async(state,save)=>{
     const a=account(state,owner), g=a?.grants[index];
     if (g && !g.reason) { g.reason=reason; await save(); }
@@ -30,7 +30,13 @@ export function createAutonomy({store, inspect, send, recover, now = Date.now} =
   const release = (a,g) => {
     const at=a.turns.lastIndexOf(g.pending); if(at>=0)a.turns.splice(at,1);
     g.used=Math.max(0,g.used-1); g.progress=g.pendingPreviousProgress??null;
-    g.pending=null; delete g.pendingPhase; delete g.pendingToken; delete g.pendingPreviousProgress; delete g.pendingRequestId; delete g.pendingFault;
+    g.pending=null; delete g.pendingPhase; delete g.pendingToken; delete g.pendingPreviousProgress; delete g.pendingRequestId; delete g.pendingFault; delete g.pendingObligations; delete g.pendingRecovery;
+  };
+  const accept = (g, requestId) => {
+    g.acceptedAt=now();
+    if(g.pendingRecovery && g.delivery) g.delivery.recovered=true;
+    else g.delivery={turn:g.pending,requestId:short(requestId)?requestId:null,obligations:g.pendingObligations??[],recovered:false};
+    g.pending=null;delete g.pendingPhase;delete g.pendingToken;delete g.pendingPreviousProgress;delete g.pendingRequestId;delete g.pendingFault;delete g.pendingObligations;delete g.pendingRecovery;
   };
   async function process(owner) {
     let ref;
@@ -49,7 +55,7 @@ export function createAutonomy({store, inspect, send, recover, now = Date.now} =
           const a=account(state,owner),g=a?.grants[ref.index];
           if(!g || g.pending!==ref.grant.pending || g.pendingToken!==ref.grant.pendingToken) return;
           if(result?.status==='NOT_SENT') release(a,g);
-          else if(result?.status==='ACCEPTED') {g.acceptedAt=now();g.pending=null;delete g.pendingPhase;delete g.pendingToken;delete g.pendingPreviousProgress;delete g.pendingRequestId;delete g.pendingFault;}
+          else if(result?.status==='ACCEPTED') accept(g,result.requestId??g.pendingRequestId);
           else {
             if(g.pendingPhase==='unknown'&&(!g.pendingFault||now()>=g.pendingFault.nextCheckAt)){
               g.pendingFault={reason:'delivery_unconfirmed',firstFoundAt:g.pendingFault?.firstFoundAt??now(),nextCheckAt:now()+60000};await save();
@@ -58,7 +64,7 @@ export function createAutonomy({store, inspect, send, recover, now = Date.now} =
           }
           await save();
         });
-        if(result?.status!=='NOT_SENT'&&result?.status!=='ACCEPTED'&&ref.grant.pendingPhase==='unknown')await inspect(owner,ref.grant);
+        if(result?.status!=='NOT_SENT'&&result?.status!=='ACCEPTED')await inspect(owner,ref.grant);
         return;
       }
       const snapshot=await inspect(owner,ref.grant);
@@ -71,11 +77,12 @@ export function createAutonomy({store, inspect, send, recover, now = Date.now} =
         if(!g || a.current!==ref.index || g.reason || g.pending || disposed || a.turns.includes(snapshot.turn))return false;
         a.turns.push(snapshot.turn); g.used++; g.pendingPreviousProgress=g.progress; g.progress=snapshot.progress;
         g.pending=snapshot.turn; g.pendingPhase='reserved'; g.pendingToken=token;
+        g.pendingObligations=Array.isArray(snapshot.obligations)?snapshot.obligations:[];g.pendingRecovery=snapshot.recovery===true;
         await save(); return true;
       });
       if(!reserved)return;
       const check=await inspect(owner,ref.grant);
-      if(!validSnapshot(check)||check.action!=='send'||check.turn!==snapshot.turn||check.progress!==snapshot.progress){
+      if(!validSnapshot(check)||check.action!=='send'||check.turn!==snapshot.turn||check.progress!==snapshot.progress||JSON.stringify(check.obligations??[])!==JSON.stringify(snapshot.obligations??[])||check.recovery!==snapshot.recovery){
         await tx(async(state,save)=>{const a=account(state,owner),g=a?.grants[ref.index];if(g?.pendingToken===token&&g.pendingPhase==='reserved'){release(a,g);await save();}});
         return;
       }
@@ -91,7 +98,7 @@ export function createAutonomy({store, inspect, send, recover, now = Date.now} =
         const a=account(state,owner),g=a?.grants[ref.index];
         if(!g||g.pendingToken!==token)return;
         if(result?.status==='NOT_SENT') release(a,g);
-        else if(result===true||result?.status==='ACCEPTED'){g.acceptedAt=now();g.pending=null;delete g.pendingPhase;delete g.pendingToken;delete g.pendingPreviousProgress;delete g.pendingRequestId;delete g.pendingFault;}
+        else if(result===true||result?.status==='ACCEPTED') accept(g,result?.requestId);
         else if(result?.status==='FAILED'&&result.sent===true){g.pending=null;delete g.pendingPhase;delete g.pendingToken;delete g.pendingPreviousProgress;delete g.pendingRequestId;if(!g.reason)g.reason='send_failed';}
         else {g.pendingPhase='unknown';if(result?.requestId)g.pendingRequestId=result.requestId;}
         await save();

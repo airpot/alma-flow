@@ -74,7 +74,8 @@ export function transitions(state){
  const out=[];
  for(const i of state.items??[]){
   const plan=state.plans?.find(g=>same(g,i));
-  if(isAuto(i)||plan?.closed||i.status==='CANCELLED'||i.attemptInvalidated)continue;
+  const linkedAuto=isAuto(i)&&text(i.businessId)&&text(i.step)&&i.status==='DONE'&&plan?.version===i.version&&plan.ids?.includes(i.id)&&canAttach(i);
+  if(isAuto(i)&&!linkedAuto||plan?.closed||i.status==='CANCELLED'||i.attemptInvalidated)continue;
   if(i.status!=='DONE'&&!(i.observed&&i.observed.attempt===i.attempt)&&!record(i)?.awaitingRoute&&!validRoute(i))continue;
   const row=transition(i,state.items.filter(x=>same(i,x)),plan);
   if(i.status!=='DONE')row.pendingReview=true;

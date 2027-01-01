@@ -77,6 +77,7 @@ export function qualifyBusinessSnapshot(snapshot, state) {
   const candidates = [];
   const reviewIds = [];
   const unknownIds = [];
+  const excluded = [];
   for (const card of snapshot.tasks) {
     if (terminal.has(card.state)) {
       if (state.items.some(i=>i?.businessId===card.id && same(i) && i.origin==='formal' && (Object.hasOwn(i, 'cardRevision') && i.cardRevision !== card.cardRevision || i.status!=='DONE' || !safeText(i.evidence) || i.needsCheck || i.attemptInvalidated))) { reviewIds.push(card.id); unknownIds.push(card.id); }
@@ -99,6 +100,12 @@ export function qualifyBusinessSnapshot(snapshot, state) {
       if (item.status === 'READY' && safeText(item.authorization) && (item.step==='triage' && item.role==='researcher' || hasScope(item)) && !item.needsCheck && !item.holdsResource &&
           !item.attemptInvalidated && !job && !conflict && !held.some(other=>conflicts(item,other)) && next.length === 1 && next[0].kind === 'ready' && dependenciesDone(item)) {
         candidates.push(item);
+      } else {
+        const reason = item.status !== 'READY' ? 'status_not_ready' : !safeText(item.authorization) ? 'authorization_missing' :
+          !(item.step==='triage' && item.role==='researcher' || hasScope(item)) ? 'scope_missing' :
+          item.needsCheck || item.attemptInvalidated ? 'needs_check' : item.holdsResource || conflict || held.some(other=>conflicts(item,other)) ? 'resource_held' :
+          job ? 'job_in_flight' : next.length !== 1 || next[0].kind !== 'ready' ? 'not_ready_or_paused' : 'dependency_unresolved';
+        excluded.push({id:item.id, reason, recheck:'qualification_inputs_change'});
       }
     }
   }
@@ -129,28 +136,39 @@ export function qualifyBusinessSnapshot(snapshot, state) {
   }
   selected.sort(compare);
   const ready = selected.map(item => ({ id: item.id, ...(item.businessId ? {businessId:item.businessId, step:item.step, revision:item.revision} : {}), project: snapshot.project, goal: snapshot.goal, version: snapshot.version }));
-  const blocked = [...snapshot.blocked, ...candidates.filter(item=>!selected.includes(item)).map(item=>({id:item.id, reason:'same_round_conflict', conflicts:selected.filter(other=>conflicts(item,other)).map(other=>other.id), recheck:'selection_or_resource_changes'}))];
+  const blocked = [...snapshot.blocked, ...excluded, ...candidates.filter(item=>!selected.includes(item)).map(item=>({id:item.id, reason:'same_round_conflict', conflicts:selected.filter(other=>conflicts(item,other)).map(other=>other.id), recheck:'selection_or_resource_changes'}))];
   const result = { ...base, qualified:true, ready, total: ready.length, reviewIds, unknownIds, blocked };
   qualifiedSnapshots.set(result, JSON.stringify(result));
   return result;
 }
 
-export async function readBusinessSnapshot({ scope, root, host, readFile, now, projectName = scope?.project } = {}) {
-  const unavailable = () => normalizeBusinessSnapshot(null, { scope, now });
+export async function readBusinessSnapshot({ scope, root, host, readFile, readConsistentBatch, lastTrustedSnapshot, now, projectName = scope?.project } = {}) {
+  const unavailable = () => {
+    let trusted = false;
+    try { trusted = snapshots.has(lastTrustedSnapshot) && snapshots.get(lastTrustedSnapshot) === JSON.stringify(lastTrustedSnapshot) &&
+      ['project','goal','version'].every(k => lastTrustedSnapshot[k] === scope?.[k]); } catch {}
+    const base = normalizeBusinessSnapshot(null, { scope, now });
+    const expectedSource = `${host || 'local'}:${(/^[A-Za-z]:[\\/]/.test(root || '') || root?.startsWith('\\\\') ? path.win32 : path.posix).join(root || '', '.agent', 'task-board', 'index.json')}`;
+    if (trusted && lastTrustedSnapshot.source === expectedSource) base.lastTrusted = Object.fromEntries(['source','revision','digest','snapshotId','readAt'].map(k => [k,lastTrustedSnapshot[k]]));
+    return base;
+  };
   if (!scope || !['project', 'goal', 'version'].every(key => text(scope[key])) || !text(projectName) || !text(root) || typeof readFile !== 'function') return unavailable();
   const paths = /^[A-Za-z]:[\\/]/.test(root) || root.startsWith('\\\\') ? path.win32 : path.posix;
   if (!paths.isAbsolute(root)) return unavailable();
   const indexPath = paths.join(root, '.agent', 'task-board', 'index.json');
   try {
-    const first = await readFile(indexPath);
+    // A batch provider is a trusted adapter: it must return one atomic source snapshot,
+    // not independently read files or merely label mutable reads as consistent.
+    const batch = typeof readConsistentBatch === 'function' ? await readConsistentBatch({root, host, scope}) : null;
+    const get = batch ? async file => batch[paths.relative(root, file).replaceAll('\\','/')] : readFile;
+    const first = await get(indexPath);
     if (typeof first !== 'string') return unavailable();
     const index = JSON.parse(first);
     if (index.schema !== 'agent-task-board-shards-v1' || index.board_schema !== 'agent-task-board-v1' || index.meta?.project_name !== projectName || !Array.isArray(index.shards)) return unavailable();
     if (index.shards.some(shard => !shard || !['active', 'retired'].includes(shard.status))) return unavailable();
     const active = index.shards.filter(shard => shard?.status === 'active');
-    // The source has no board-wide generation or read transaction. Multiple
-    // mutable shards cannot establish a coherent snapshot by content rereads.
-    if (active.length > 1) return unavailable();
+    const partial = active.length > 1 && !batch;
+    const shards = [];
     const owners = new Set();
     const items = [];
     const ids = new Set();
@@ -159,19 +177,29 @@ export async function readBusinessSnapshot({ scope, root, host, readFile, now, p
       if (!text(entry.owner) || !/^[A-Za-z0-9_-]+$/.test(entry.owner) || owners.has(entry.owner) || entry.path !== `.agent/task-board/shards/${entry.owner}.json`) return unavailable();
       owners.add(entry.owner);
       const shardPath = paths.join(root, ...entry.path.split('/'));
-      const content = await readFile(shardPath);
-      if (typeof content !== 'string') return unavailable();
-      const shard = JSON.parse(content);
-      if (shard.schema !== 'agent-task-board-shard-v1' || shard.owner !== entry.owner || !Array.isArray(shard.items)) return unavailable();
-      for (const item of shard.items) {
-        if (!item || !text(item.id) || /[\u0000-\u001f\u007f-\u009f]/.test(item.id) || ids.has(item.id) || !states.has(item.state)) return unavailable();
-        ids.add(item.id);
-        items.push(item);
+      try {
+        const content = await get(shardPath);
+        if (typeof content !== 'string') throw Error('missing shard');
+        const shard = JSON.parse(content);
+        if (shard.schema !== 'agent-task-board-shard-v1' || shard.owner !== entry.owner || !Array.isArray(shard.items)) throw Error('invalid shard');
+        const shardIds = new Set();
+        for (const item of shard.items) {
+          if (!item || !text(item.id) || /[\u0000-\u001f\u007f-\u009f]/.test(item.id) || ids.has(item.id) || shardIds.has(item.id) || !states.has(item.state)) throw Error('invalid item');
+          shardIds.add(item.id);
+        }
+        for (const item of shard.items) { ids.add(item.id); items.push(item); }
+        shards.push({owner:entry.owner, path:entry.path, status:'observed', digest:hash(content), ids:[...shardIds]});
+        contents.push([shardPath, content]);
+      } catch {
+        if (!partial) return unavailable();
+        shards.push({owner:entry.owner, path:entry.path, status:'unknown', reason:'shard_unavailable_or_invalid'});
       }
-      contents.push([shardPath, content]);
     }
-    for (const [shardPath, content] of contents) if (await readFile(shardPath) !== content) return unavailable();
-    if (await readFile(indexPath) !== first) return unavailable();
+    if (partial) return {...unavailable(), source:`${host || 'local'}:${indexPath}`, reason:'board_consistency_unknown', shards};
+    if (!batch) {
+      for (const [shardPath, content] of contents) if (await readFile(shardPath) !== content) return unavailable();
+      if (await readFile(indexPath) !== first) return unavailable();
+    }
     const digest = hash(JSON.stringify([first, contents.map(([, content]) => content)]));
     const raw = { items, digest, source: `${host || 'local'}:${indexPath}` };
     verified.add(raw);

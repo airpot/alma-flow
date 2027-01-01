@@ -18,18 +18,14 @@ import { makeDesktop, panelFields, panelActions } from './desktop.mjs?v=3.4.0';
 
 const marker = '[Alma flow v3.4]';
 const toolName = 'plugin--alma-flow--work';
-const rules = `${marker} 仅用于软件开发协作，遵守用户授权、项目规则和角色分工；讨论、审阅、文档或原型止于用户目标，小修从简。
-持续开发至交付先用 ToolSearch 查找 ${toolName} 并查 board。查 board，按 board 处理；无未完成事项即可收尾。已有 intake 派 project-manager 盘点，沿用原目标。自动登记的任务和后台命令须核对 flow 与 board，逐项验收、回读后 close。intake_required 或写入拦截时先统筹，不绕过。自动接续不扩大授权；只有明确叫停、暂停接续、撤回授权或转入无关新目标才调用 stopContinuation。进度问询、并行投诉或关心卡住后答复并继续。
-主对话派单：先 add、claim，Task prompt 首行写 flow-attempt=实际认领编号并带可读原件；不同工作项用新实例，仅原工作项可 resume。真实角色用 agent_id，自执行用 main。派单前误登记用 reassign 更正后重新认领。禁止删除标记或伪造实例；身份缺失回项目台账单主控。CLAIMED 或 DISPATCHED 回执先核对角色、版本和 taskId，仅宿主可核实的已派任务可补 start。Task 被取消时查 board 或 status 的 dispatchIssue、认领编号、角色和原实例；无诊断则原因未明，不要求配对、伪造认领或盲目重派。
-授权多步开发先查 status，保留原台账；关键交接用 checkpoint，未决写入用 unknown，版本变更后核对授权再 authorize。有就绪 triage 时先认领映射项，互不依赖的同轮并行派 researcher。
-登记首项后用 plan(ids,terminalIds,authorization)列全工作，逐项 add、以 depends 关联依赖；获准终点才列 terminalIds。完成前核实原件、登记后继或用 route decision=blocked 记录 role、reason、next、checkAt、证据与授权，再 done；close 前核查清单、后继及签收。设计接实施，开发接独立验收，验收接交付或返工。缺资料、授权及共享资源只阻塞对应项。回复和等待前查 board，每次回执、失败、解锁或到期后核对 next；独立且写入范围与资源不冲突的 ready 项同轮并发派出，共享资源仅冲突动作排队，不等催促或整批完成。check 先核对原件、attempt、版本和结果；确无可并行且已有在途才简报阻塞。
-任务返回先查 board.reviewQueue，以原编号核对 TaskOutput、BashOutput 或等价原件，再 done、ackJob；通知本身不是证据。长短分开、指定回收人，有独立工作时长任务用后台执行。长命令单独登记 main 并启动，Bash description 首行写 flow-attempt=本次认领编号，用原生后台，不用 nohup；多阶段启动前用 stages 列 ids，逐阶段以 phase 记证据。按 jobs 和 relay.waitMs 回收，等待上限到期复查其他任务，不只等最慢项；核实原始退出及远端结果，超时、无返回码或未核验 CI 不算成功。中断先查原进程和目标，未知不得重放；暂停取消优先。不要重复提交、推送或合并。
-新功能、跨文件、架构及多角色任务先由 project-manager 盘点已有成果、入口和独立可派项。初步想法交 product-manager 写版本化 PRD；G1 核实用户、问题、范围和业务依据，区分事实与假设。并行调查，授权内关键取舍交 product-leader，必要业务决定才找用户。G2 由 product-designer 和 qa-delivery 独立评审可行性及可验证性，退回作者修订复核；按需并行交互原型与技术设计，由 product-designer 定稿。G3 逐范围核对 PRD、设计、验收样例、风险、基线、分支、工作树及写入边界，主对话核实授权后派 developer，自测后交独立 QA 验收实际版本。复用有效证据，不重做已完成阶段。
-跨模型交叉验收仅在 developer 为 gpt-6.1-terra、qa-delivery 为 deepseek-v4.1-flash 时适用：自测不能代替验收。普通开发由 qa-delivery 新实例独立验收；核心业务计算、数据权限、数据库变更、并发、迁移、状态恢复及生产发布另派未参与实施的 gpt-6.2-sol 高推理新实例只读独立复核。双方先独立依同版需求、验收条件及候选制定检查并取证，不互通结论，再对照自测及未覆盖项；不得改受测代码。主控核实实际模型、版本及原件，缺证或分歧未解决不得签收，返工后同版再验。
-产品需求先查 portfolio list 复用稳定编号，标题用业务能力；排版和操作细节归验收条件，缺陷关联原需求，咨询及内部任务不计。用 requirement 登记独立条件和必需实施项 depends，portfolio define 归入模块与需求；同版独立 QA 原件逐条通过才 signoff，变更复验。范围未确认不报百分比，导入须本人确认。
-分别核实推送、PR、合并、上线的授权与结果；交付核对终点和凭据。缺陷回开发，业务回需求，设计回设计，环境另派。接手先核实旧主控与工作树，不抢占；交接直传关键约束，QA 核原件、候选及未覆盖项。归档须符合写入授权，保留需求、设计、决定和验收原文的版本、来源及实测指纹；无依据不编造，只读不写。
-辅助上下文工具仅在核实服务会话、主机及工作树归属后使用，否则原生读取并限制输出；大日志在目标环境分类汇总，summary 只接收脱敏计数和引用。工作台仅用于可视化，派单、回收、status、board、overview 无需连接工作台。进度优先由用户点击状态栏和「连接当前对话」；仅用户明确提供当前窗口编号并请求手动连接时调用 work connect(view)。历史用 overview，操作申请用 requests，主控核实用户意图及原实例；移交和导入须本人确认，禁止自行发送确认句。
-<acp_notification> 只写一行要点（≤100 字符），不复述编号、路径列表、在途清单或统计数字。正文只说用户关心的成果变化、失效或纠正、新增阻塞及需本人决定的事项与影响；保留未决决定，不把可自行处理的事转交用户，无变化不重复。汇总前核实当前原件，范围不完整时标明未知及最近可信时点；查看或略过提醒不代表任务已消费。`;
+const rules = `${marker} 仅限软件开发。遵守用户授权、项目规则和角色分工。讨论、审阅、文档、原型止于所求，小修从简。接手先查原主控、工作树及在途，不抢占。持续开发先 ToolSearch 找 ${toolName}，查 board，按 board 处理；无未完成事项即可收尾。多步查 status，复用原计划和 intake，遇 intake_required 先统筹，不绕过。仅语义明确停止、暂停接续、撤权或转无关新目标才 stopContinuation，进度询问或催促后继续。
+新功能、跨文件、架构或多角色先由 project-manager 盘点。G1 product-manager 写版本化 PRD，分清事实、假设、范围与依据。G2 product-designer、qa-delivery 独立审查可行性和验收，退回原作者复核，按需并行原型与技术设计，设计方定稿。授权内关键决定交 product-leader。G3 按范围核实授权、需求设计、样例、风险、分支、工作树、基线和写域后派 developer。
+仅主控派单。首项 add 后 plan 全量 ids，按 depends 补项，仅授权终点列 terminalIds。claim 后 Task 用 agent_id，首行 flow-attempt=本次认领编号。派单只给目标、边界、差异、验收及可读原件引用，不复述规则和历史。异项用新实例，续作限原项。误派前 reassign 再认领。禁止伪造标记或实例。取消先查 dispatchIssue 与原执行，未明不重放，补 start 需宿主核实。triage 按映射派 researcher。
+每次回执、失败、到期、解锁及回复等待前查 board，先按 reviewQueue 核实版本、尝试及 TaskOutput/BashOutput 原件，独立 ready 同轮并行，不等整批。共享资源只排冲突动作。长命令单独 main 用当前线程 start，Bash description 首行同认领标记，原生后台，按 jobs、relay.waitMs 回收，先声明 stages 再逐 phase 取证。核实退出与远端结果才 ackJob，超时或 CI 未核不算成功。通知非证据。中断先对账，暂停取消优先。checkpoint 留交接，写入未决 unknown，换版核权再 authorize。
+先核实原件和后继或限时阻塞再 done，设计接实施，开发接独立 QA，验收接交付或返工，清单签收齐备才 close。自测不能代替验收。developer 为 gpt-6.1-terra 且 QA 为 deepseek-v4.1-flash 时，qa-delivery 新实例验收，核心计算、权限、数据库、并发、迁移、恢复、生产发布另由未参与实施的 gpt-6.2-sol 高推理新实例只读独立复核。双方同版盲验后比对自测和缺口，不改候选。核实模型、版本和原件，缺证或分歧未解决不得签收，返工复验。
+portfolio list 复用编号，按业务能力归类，缺陷关联原需求，咨询及内部任务不计。requirement 关联实施，define 归组，逐项同版验收才 signoff。范围未确认不报百分比。提交、推送、PR、合并、上线分别核权取证，不重复。移交导入须本人确认。派单无需连接工作台，仅本人要求并提供当前窗口号才 connect。原文按授权归档并留版本指纹。Context Mode 可用时优先批查、过滤大输出，明确路径，远程用对应通道，失败回退。只回传脱敏差异，必要时按项目、目标、id 查 detail=full。
+正文只报新增成果、阻塞和待决，无变化不重复。宿主标准通知一行≤100 字符，不列编号、路径列表、在途清单或统计数字。`;
+const subRules = `${marker} 子实例按派单和角色执行，保留 flow-attempt、授权与写入边界；交回差异、原件引用、验证和未覆盖项。`;
 
 // Alma's local store queues writes. A claim must survive process exit before we report success.
 export function diskStore(root) {
@@ -90,6 +86,51 @@ const parameters = {type:'object',additionalProperties:false,required:['action']
 
 const pick=(item,keys)=>Object.fromEntries(keys.filter(k=>Object.hasOwn(item,k)).map(k=>[k,item[k]]));
 const boardFields=['project','goal','id','status','kind','role','diagnostic','attempt','version','instance','next','reason','checkAt','pendingCheck','businessId','step','ready'];
+const statusFields=['project','goal','id','status','role','version','attempt','instance','needsCheck'];
+function compactRow(item,fields){
+  const row=pick(item,fields);
+  for(const key of ['attempt','reason','checkAt','next'])if(row[key]==null||row[key]==='')delete row[key];
+  if(item.resource)row.resource=item.resource;
+  if(item.holdsResource)row.holdsResource=true;
+  if(item.depends?.length)row.depends=item.depends;
+  if(item.attemptInvalidated)row.attemptInvalidated=true;
+  if(item.binding)row.hasBinding=true;
+  if(item.writeScope||item.hasWriteScope)row.hasWriteScope=true;
+  if(item.phases?.length)row.phaseStates=item.phases.map(p=>[p.id,p.state]);
+  return row;
+}
+
+// Project only the model-facing copy. The scheduler and panel keep full state.
+function compactBoard(result){
+  result.rows=result.rows.map(row=>compactRow(row,boardFields));
+  result.plans=result.plans.map(p=>({...pick(p,['project','goal','version','closed','automatic','requiresApproval']),count:p.ids?.length??0,terminalCount:p.terminalIds?.length??0}));
+  const history=result.transitions;
+  const key=r=>JSON.stringify([r.project,r.goal,r.version,r.id,r.attempt]);
+  const queued=new Set(result.reviewQueue.filter(x=>x.reason==='route_required').map(key));
+  result.transitions=history.filter(r=>{
+    if(r.pendingReview)return true;
+    if(r.kind==='required'&&queued.has(key(r)))return false;
+    return !['completed','terminal'].includes(r.kind);
+  });
+  const hidden=history.length-result.transitions.length;
+  if(hidden)result.omitted={transitions:hidden};
+  if(result.dispatchPlan){
+    const {ready,eligible,unbound,...plan}=result.dispatchPlan;
+    if(Array.isArray(plan.shards)&&plan.shards.length){
+      plan.shards=plan.shards.map(({ids,...shard})=>Array.isArray(ids)?{...shard,idCount:ids.length}:shard);
+    }
+    result.dispatchPlan=plan;
+  }
+}
+
+// Avoid ambiguous bare IDs from unrelated projects in targeted writes.
+function pendingHints(board,args){
+  const local=r=>r.project===args.project&&r.goal===args.goal;
+  const ready=board.ready??[],check=board.reviewQueue??[];
+  const readyIds=ready.filter(local).map(x=>x.id),checkIds=check.filter(local).map(x=>x.id);
+  const otherPending={ready:ready.length-readyIds.length,check:check.length-checkIds.length};
+  return {readyIds,checkIds,...(otherPending.ready||otherPending.check?{otherPending}:{})};
+}
 
 function concise(result, args) {
   if(!result.ok) return result;
@@ -98,7 +139,7 @@ function concise(result, args) {
   const next=result.next.filter(scoped);
   const rows=result.items.filter(scoped);
   if(args.detail==='full') return {ok:true,items:rows,next,...(result.requirements?.length&&!args.id?{requirements:result.requirements}:{})};
-  const items=rows.filter(i=>args.id || (i.status!=='DONE' && (i.status!=='CANCELLED'||i.needsCheck))).map(i=>pick(i,['project','goal','id','status','role','version','attempt','instance','needsCheck']));
+  const items=rows.filter(i=>args.id || (i.status!=='DONE' && (i.status!=='CANCELLED'||i.needsCheck))).map(i=>compactRow(i,statusFields));
   return {ok:true,items,next,hidden:rows.length-items.length};
 }
 
@@ -177,6 +218,7 @@ function board(state,{id,project,goal}) {
     const businessReady=!i.businessId||!!state.businessSnapshot?.ready?.some(x=>x.id===i.id&&x.project===i.project&&x.goal===i.goal&&x.version===i.version);
     return {...n,phases:a?.phases??[],...(unbound?{kind:'check',diagnostic:i.status==='CLAIMED'?'await_start':'await_receipt'}:n.kind==='ready'&&!businessReady?{kind:'blocked',diagnostic:'business_not_ready'}:{}),next:n.action,status:i.status,version:i.version,instance:i.instance,attempt:i.attempt,
       binding:i.binding??null,resource:i.resource,depends:i.depends,holdsResource:i.holdsResource,
+      ...(i.attemptInvalidated?{attemptInvalidated:true}:{}),...(i.writeScope?{hasWriteScope:true}:{}),
       ...(i.businessId?{businessId:i.businessId,step:i.step,revision:i.revision,ready:businessReady&&n.kind==='ready'}:{}),
       progressAt:i.updatedAt,checkpointAt:a?.checkpointAt??null,dispatchObservedAt:a?.dispatchedAt??null,
       receiptObservedAt:a?.observedAt??a?.receiptAt??null,actualStart:a?.actualStart??null,
@@ -293,9 +335,9 @@ export async function activate(context) {
   };
   const transform=async(input,out)=>{
     if (disposed||typeof input.systemPrompt!=='string'||input.systemPrompt.includes(marker)) return;
-    out.systemPrompt=input.systemPrompt+'\n\n'+rules;
+    out.systemPrompt=input.systemPrompt+'\n\n'+(input.sessionId?.startsWith('subagent:')?subRules:rules);
     count.prompts++;
-    if (!input.threadId) return;
+    if (!isMain(input)) return;
     try {
       const state=await ledger(input.threadId,{action:'status'});
       if(!state.ok)throw new Error('ledger unavailable');
@@ -416,19 +458,13 @@ export async function activate(context) {
     try {
       if(args.action==='board'){
         const result=await inspect(owner,args);
-        if(result.ok&&args.detail!=='full'){
-          result.rows=result.rows.map(row=>pick(row,boardFields));
-          if(result.dispatchPlan){
-            const {ready,eligible,unbound,...plan}=result.dispatchPlan;
-            result.dispatchPlan=plan;
-          }
-        }
+        if(result.ok&&args.detail!=='full')compactBoard(result);
         return withIssue(owner,result);
       }
       if(args.action==='ackJob'){
         if(['project','goal','version','id','attempt','evidence'].some(k=>!args[k]?.trim()))return {ok:false,error:'ackJob 必填 project、goal、version、id、attempt、evidence，原执行有 bashId 时也须填写；请从原记录核对填写'};
         const ack=await control.jobs.ack(owner,args);if(!ack.ok)return ack;
-        const pending=await inspect(owner);return {...ack,readyIds:pending.ready?.map(x=>x.id)??[],checkIds:pending.reviewQueue?.map(x=>x.id)??[]};
+        const pending=await inspect(owner);return {...ack,...(pending.ok?pendingHints(pending,args):{refreshRequired:true})};
       }
       const guard=await control.guard(owner,args);
       if(guard&&!guard.startResult)return guard;
@@ -446,7 +482,8 @@ export async function activate(context) {
       const receipt=concise(result,args);
       if(['done','reconcile','cancel','wait','block','reassign','route','routeDesign','phase','ackJob'].includes(args.action)){
         const next=await inspect(owner);
-        if(next.ok){receipt.readyIds=next.ready.map(x=>x.id);receipt.checkIds=next.reviewQueue.map(x=>x.id);}
+        if(next.ok)Object.assign(receipt,pendingHints(next,args));
+        else receipt.refreshRequired=true;
       }
       return receipt;
     }catch {count.errors++;return {ok:false,error:'持久化读写异常，请核实记录，勿重复派发'};}
@@ -486,7 +523,7 @@ export async function activate(context) {
     }),
     context.events.on('chat.subagent.didComplete',async event=>{if(!disposed)try{await tracker.finish(event);await desktop.onReply(event);if(isMain({threadId:event.threadId}))await handoff.trigger(event.threadId);}catch{count.errors++;}}),
     context.tools.register('work',{
-      description:'主对话工作台账。变更一般须 project、goal、id、version；详情查 board，status 可用 detail=full。add 需 role、stage、next、authorization；claim 取得 attempt，Task 首行写 flow-attempt，main 用当前线程 start(instance)。done 须 attempt、evidence，先安排后继或终点。plan 需 ids、terminalIds、authorization；close 需 evidence。route 需 attempt、decision、evidence、authorization：link 需 sourceId，blocked 需 role、reason、next、checkAt，terminal 需 reason（设计限 scope=design-only）。wait 需 reason、next、checkAt；block/unknown 需 reason、next；reconcile 需 reason、evidence、next；reassign 需 role、reason、authorization，已认领须 attempt。stages 需 ids、authorization；phase 需 stage、bashId、attempt、evidence；ackJob 需 project、goal、version、id、attempt、evidence，有 bashId 时一并提供。requirement 需 title、criteria、depends、authorization，修订带 previousVersion；signoff 需 qaId、attempt、evidence、authorization。portfolio 需 project、goal、op；define 需 uid、module、title、revision、checks、authorization，scope 需 ids、label、evidence，deliver 需凭据。preview 只读，import、offer、accept 须本人确认；connect 用本人提供的 view；arm 需费用上限。overview、requests、project 查询；summary 仅接收脱敏报告。不得保存密钥或正文。',
+      description:'主控台账。变更带 project/goal/id/version。board 查就绪与待核，status 查状态，detail=full 查历史/权限/写域。otherPending 表示其他目标有待办，查全局 board。add(role,stage,next,authorization)，claim 返回 attempt，start(instance)，done(attempt,evidence)先核后继。plan(ids,terminalIds,authorization)，close(evidence)。route(attempt,decision,evidence,authorization)用 link+sourceId、blocked+role/reason/next/checkAt 或 terminal+reason（设计限 scope=design-only）。wait(reason,next,checkAt)，block/unknown(reason,next)，reconcile 另带 evidence。reassign(role,reason,authorization)已认领带 attempt。stages(ids,authorization)，phase(stage,bashId,attempt,evidence)，ackJob(project,goal,version,id,attempt,evidence)有 bashId 必填。requirement(title,criteria,depends,authorization)改版带 previousVersion，signoff(qaId,attempt,evidence,authorization)。portfolio(project,goal,op)的 define 用 uid/module/title/revision/checks/authorization，scope 用 ids/label/evidence，deliver 要凭据。preview 只读，import/offer/accept 须本人确认。禁止密钥和正文。',
       parameters,execute
     }),
     context.commands.register('health',()=>({version:'3.4.0',...count})),

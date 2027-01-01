@@ -259,11 +259,11 @@ test('authorized empty ledger with a scoped complete snapshot sends one deficit 
  assert.doesNotMatch(f.sent[0].text,/business-42|eligible=/);
  h.dispose();
 });
-test('unfulfilled business work is retried on a later turn even with unchanged progress',async()=>{
+test('elapsed time and an unrelated turn do not replay an unconsumed business deficit',async()=>{
  const f=fixture();let clock=Date.now()+15000;f.ctx.now=()=>clock;const h=f.launch();await f.begin(h);f.end();f.state.items=[];f.state.next=[];
  f.state.businessSnapshot={source:'trusted-test',revision:'rev-2',digest:'digest-2',readAt:new Date().toISOString(),project:b.project,goal:b.goal,version:b.version,complete:true,total:1,ready:[{...b,id:'business-42'}]};
  await h.tick();await h.tick();assert.equal(f.sent.length,1);
- clock+=60000;f.end('a2');await h.tick();assert.equal(f.sent.length,2);h.dispose();
+ clock+=60000;f.end('a2');await h.tick();assert.equal(f.sent.length,1);h.dispose();
 });
 
 

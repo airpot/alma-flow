@@ -15,6 +15,14 @@ const msg=m=>m?.message?.parts?.filter(p=>p.type==='text').map(p=>p.text).join('
 const workspace=t=>t.artifactWorkspaceId||t.workspaceId;
 const pathFor=id=>'threads/'+encodeURIComponent(id);
 const scope=(a,b)=>a.project===b.project&&a.goal===b.goal&&a.version===b.version;
+const obligation=x=>JSON.stringify(['project','goal','version','id','businessId','step','revision'].map(k=>x?.[k]??''));
+function textOnlyDelivery(rows,delivery){
+ if(!delivery?.requestId||delivery.recovered||!Array.isArray(delivery.obligations)||!delivery.obligations.length)return false;
+ const matches=rows.filter(m=>m.metadata?.requestId===delivery.requestId);
+ if(matches.length!==1)return false;
+ const i=rows.indexOf(matches[0]),m=matches[0],answers=rows.slice(i+1);
+ return i>0&&rows[i-1].id===delivery.turn&&m.message?.role==='user'&&m.metadata?.automated===true&&clean(msg(m)).startsWith(marker)&&answers.length>0&&answers.every(a=>a.message?.role==='assistant'&&Array.isArray(a.message.parts)&&a.message.parts.length>0&&a.message.parts.every(p=>p.type==='text'))&&answers.at(-1).metadata?.turnEndReason==='stop';
+}
 const pause=/暂停|停止|取消|不要继续|别再|先停|撤销|\b(?:pause|stop|cancel|revoke)\b/i;
 export function authorizedGoal(text){
  const s=clean(text);
@@ -108,8 +116,12 @@ export function createHandoff({store,control,storagePath,policy,api=local,now=()
   if(!actionable&&!s.items.every(i=>i.status==='DONE'))return candidates.length?wait:stop;
   const runs=await api('subagents');if(!Array.isArray(runs?.subagents)||!background&&runs.subagents.some(x=>x.parentThreadId===owner&&['created','resumed','running'].includes(x.state)))return wait;
   const progress=decision.progress;
-  if(g.progress===progress&&(!decision.dispatchPlan?.unfulfilled?.length||!Number.isFinite(g.acceptedAt)||now()-g.acceptedAt<60000))return wait;
-  return {action:'send',turn:last.id,progress};
+  const obligations=[...new Set([...(decision.ready??[]),...(decision.dispatchPlan?.unfulfilled??[])].filter(x=>['project','goal','version','id'].every(k=>typeof x?.[k]==='string'&&x[k])).map(obligation))].sort();
+  const unstarted=obligations.filter(k=>!s.items.some(i=>obligation(i)===k&&(i.instance||i.attempt||i.attempts?.length)));
+  if(textOnlyDelivery(rows,g.delivery)&&['ready','dispatch_deficit'].includes(decision.reason)&&obligations.length&&!unstarted.length&&obligations.every(k=>g.delivery.obligations.includes(k))&&!decision.reviewQueue?.length)return wait;
+  const recovery=g.progress===progress&&textOnlyDelivery(rows,g.delivery)&&unstarted.some(k=>g.delivery.obligations.includes(k));
+  if(g.progress===progress&&!recovery)return wait;
+  return {action:'send',turn:last.id,progress,obligations,recovery};
  }
  // Unavailable reads before reserving a turn are safe to retry. A send is never retried.
  const engine=createAutonomy({store,now:()=>now(),inspect:async(...args)=>{try{return await inspect(...args)}catch{return wait}},recover:async(owner,g)=>{
@@ -124,7 +136,7 @@ export function createHandoff({store,control,storagePath,policy,api=local,now=()
   try {
    s=await control.inspect(owner,{project:g.project,goal:g.goal});if(!s.ok||disposed)return {status:'NOT_SENT',reason:'state_changed'};
    const fresh=await inspect(owner,g);
-   if(fresh.action!=='send'||fresh.turn!==snapshot.turn||fresh.progress!==snapshot.progress)return {status:'NOT_SENT',reason:'decision_changed'};
+   if(fresh.action!=='send'||fresh.turn!==snapshot.turn||fresh.progress!==snapshot.progress||fresh.recovery!==snapshot.recovery||JSON.stringify(fresh.obligations)!==JSON.stringify(snapshot.obligations))return {status:'NOT_SENT',reason:'decision_changed'};
    const grant=await engine.status(owner);if(!grant||grant.reason||grant.pending!==snapshot.turn)return {status:'NOT_SENT',reason:'grant_changed'};
    check=await api(pathFor(owner)+'/run-status');
    decision=await schedule(s,{now:now(),run:check,grant:{...grant,owner}});

@@ -55,13 +55,18 @@ test('manual groups and explicit plans cannot be extended automatically', async 
   assert.equal((await call(l, 'enroll', { id: 'b' })).ok, false);
 });
 
-test('paused, changed version and manually appended groups reject enrollment', async () => {
+test('pause and version changes block enrollment, explicit additions preserve an automatic plan', async () => {
   const paused = ledger(); await call(paused, 'enroll'); await call(paused, 'pause', { reason: 'stop' });
   assert.equal((await call(paused, 'enroll', { id: 'b' })).ok, false);
   const revised = ledger(); await call(revised, 'enroll'); await call(revised, 'revise', { version: 'v2', reason: 'change', next: 'review' });
   assert.equal((await call(revised, 'enroll', { id: 'b' })).ok, false);
-  const added = ledger(); await call(added, 'enroll'); await call(added, 'add', { id: 'manual' });
-  assert.equal((await call(added, 'enroll', { id: 'b' })).ok, false);
+  const added = ledger();
+  assert((await call(added, 'enroll')).ok);
+  assert((await call(added, 'add', { id: 'manual' })).ok);
+  assert((await call(added, 'enroll', { id: 'b' })).ok);
+  const {plans:[plan]}=await call(added, 'status');
+  assert.equal(plan.automatic,true);
+  assert.deepEqual(plan.ids,['a','manual','b']);
 });
 
 

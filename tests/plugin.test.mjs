@@ -55,7 +55,8 @@ test('规则稳定追加，保留原文，卸载后清除所有注册',async t=>
     assert.ok(out.systemPrompt.includes('独立复核')&&out.systemPrompt.includes('新实例'));
     assert.ok(out.systemPrompt.includes('分歧未解决不得签收'));
     assert.ok(out.systemPrompt.includes('gpt-6.2-sol')&&out.systemPrompt.includes('deepseek-v4.1-flash'));
-    assert.match(out.systemPrompt,/<acp_notification>.*一行.*≤100 字符.*编号.*路径列表.*在途清单.*统计数字/);
+    assert.match(out.systemPrompt,/宿主标准通知.*一行.*≤100 字符.*编号.*路径列表.*在途清单.*统计数字/);
+    assert.doesNotMatch(out.systemPrompt,/<(?:acp|alma)_notification>/);
     assert.match(out.systemPrompt,/无变化不重复/);
     const twice={systemPrompt:out.systemPrompt};await transform({threadId,systemPrompt:out.systemPrompt},twice);
     assert.equal(twice.systemPrompt,out.systemPrompt);

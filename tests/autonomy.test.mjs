@@ -115,3 +115,12 @@ test('unconfirmed delivery continues inspection without retrying its turn',async
  await a.tick('owner');assert.ok(inspections>before);
  assert.equal((await a.status('owner')).pending,'t1');assert.equal((await a.status('owner')).used,1);
 });
+
+test('a restarted sending phase remains pending but still inspects independent facts',async()=>{
+ const f=fixture();let inspections=0,release,arrived;
+ const gate=new Promise(r=>release=r),started=new Promise(r=>arrived=r);
+ const options={...f.options,inspect:async()=>{inspections++;return {action:'send',turn:'t1',progress:'p1'}},send:async()=>{arrived();await gate;return {status:'UNKNOWN'}}};
+ const a=createAutonomy(options);await a.grant('owner',f.input);const pending=a.tick('owner');await started;
+ const before=inspections;await createAutonomy(options).tick('owner');assert.ok(inspections>before);
+ assert.equal((await a.status('owner')).pendingPhase,'sending');release();await pending;
+});
