@@ -1,7 +1,16 @@
-import {isAuto} from './transitions.mjs?v=3.2.0&r=state1';
+import {isAuto} from './transitions.mjs?v=3.4.0';
 const time = value => typeof value === 'number' ? value : Date.parse(value);
 const uuid = '[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}';
 const same = (a, b) => ['project', 'goal', 'id', 'attempt', 'version'].every(k => a[k] === b[k]);
+
+export function receiptIdentityMatches(source, item, owner, run = false) {
+  const equal = (value, expected) => value === undefined || value === expected;
+  return [source.threadId, source.parentThreadId, source.parent?.threadId].every(v => equal(v, owner)) &&
+    [source.agent_id, source.agentId, source.role, source.parent?.agent_id, source.parent?.agentId, source.parent?.role].every(v => equal(v, item.role)) &&
+    [source.attempt, source.flowAttempt].every(v => equal(v, item.attempt)) && equal(source.version, item.version) &&
+    [source.taskId, source.task_id, source.instance, ...(run ? [source.id] : [])].every(v => equal(v, item.instance)) &&
+    equal(source.project, item.project) && equal(source.goal, item.goal) && (run || equal(source.id, item.id));
+}
 
 function shellNotices(text) {
   if(typeof text!=='string'||text.length>1000000)return [];
@@ -19,13 +28,13 @@ function shellNotices(text) {
   return ids;
 }
 
-export async function reconcileReceipts({ owner, thread, runs = [], ledger, jobs, now = Date.now(), dryRun = false }) {
+export async function reconcileReceipts({ owner, thread, runs = [], ledger, jobs, version, now = Date.now(), dryRun = false }) {
   const result = { notices: 0, observed: 0, unmatched: 0, terminals: 0 };
   if (!owner || thread?.id !== owner || !Array.isArray(thread?.metadata?.activePath) || !Array.isArray(thread.messages) || typeof ledger !== 'function' || !jobs) return result;
   const status = await ledger(owner, { action: 'status' });
   if (!status?.ok || !Array.isArray(status.items)) return result;
   const items = status.items;
-  const pending = structuredClone(await jobs.list(owner));
+  const pending = structuredClone(await jobs.list(owner)).filter(row => version === undefined || row.version === version);
   const launches = new Map();
   const terminals = [];
   for (const messageId of new Set(thread.metadata.activePath)) {
@@ -41,14 +50,14 @@ export async function reconcileReceipts({ owner, thread, runs = [], ledger, jobs
       if(part.output.timedOut||part.output.signal||part.output.status==='failed'&&part.output.exitCode===0)continue;
       const readAt=time(part.executionStartedAt??at);
       if(!Number.isFinite(readAt)||readAt>time(now))continue;
-      terminals.push({ id, at:readAt, exitCode: part.output.exitCode });
+      if (!terminals.some(t => t.id === id && t.at === readAt && t.exitCode === part.output.exitCode)) terminals.push({ id, at:readAt, exitCode: part.output.exitCode });
     }
   }
   for (const terminal of terminals) {
     const rows = pending.filter(row => row.bashId === terminal.id);
     const row = rows.length === 1 && rows[0];
     const matched = row && items.filter(item => same(item, row) && item.role === 'main' && item.instance === owner && !item.attemptInvalidated && item.attempts?.some(a => a.attempt === row.attempt && a.version === row.version && a.trustedBinding === true && a.instance === owner && Number.isFinite(time(a.startedAt)) && terminal.at >= time(a.startedAt)));
-    if (!row || !Number.isFinite(time(row.startedAt)) || terminal.at < time(row.startedAt) || matched?.length !== 1 || terminals.filter(t => t.id === terminal.id).length !== 1) { result.unmatched++; continue; }
+    if (!row || !Number.isFinite(time(row.startedAt)) || terminal.at < time(row.startedAt) || terminal.at < time(row.lastRunningAt ?? (row.status === 'running' ? row.updatedAt : row.startedAt)) || matched?.length !== 1 || terminals.filter(t => t.id === terminal.id).length !== 1) { result.unmatched++; continue; }
     const alreadyFailed=row.finishedAt&&row.status==='failed'&&row.exitCode===terminal.exitCode&&terminal.exitCode!==0;
     if(!alreadyFailed&&(row.finishedAt||!['running','unknown','notice'].includes(row.status))) {result.unmatched++;continue;}
     const recovered=!alreadyFailed&&(dryRun||await jobs.recoverTerminal(owner,{...row,at:terminal.at,exitCode:terminal.exitCode}));
@@ -79,12 +88,13 @@ export async function reconcileReceipts({ owner, thread, runs = [], ledger, jobs
     if (run?.parentThreadId !== owner || !['completed', 'failed'].includes(run.state)) continue;
     const start = time(run.startedAt), end = time(run.updatedAt);
     if (!Number.isFinite(start) || !Number.isFinite(end) || start > end || end > time(now)) continue;
-    const matches = items.filter(item => item.instance === run.id && !item.attemptInvalidated && ['RUNNING', 'WAITING'].includes(item.status) && !item.observed && item.attempts?.some(a => a.attempt === item.attempt && a.version === item.version && a.instance === run.id && a.trustedBinding === true && Number.isFinite(time(a.dispatchedAt)) && Number.isFinite(time(a.startedAt)) && time(a.dispatchedAt) <= start && start <= time(a.startedAt) && time(a.startedAt) <= end));
+    const matches = items.filter(item => (version === undefined || item.version === version) && item.instance === run.id && !item.attemptInvalidated && (['RUNNING', 'WAITING'].includes(item.status) || item.status === 'UNKNOWN' && item.reason === 'task_output_error') && !item.observed && item.attempts?.some(a => a.attempt === item.attempt && a.version === item.version && a.instance === run.id && a.trustedBinding === true && Number.isFinite(time(a.dispatchedAt)) && Number.isFinite(time(a.startedAt)) && time(a.dispatchedAt) <= start && start <= time(a.startedAt) && time(a.startedAt) <= end));
     const bindings = items.flatMap(item => (item.attempts || []).filter(a => a.instance === run.id));
     if (matches.length !== 1 || bindings.length !== 1 || runs.filter(r => r?.id === run.id).length !== 1) { result.unmatched++; continue; }
     const item = matches[0];
+    if (!receiptIdentityMatches(run, item, owner, true)) { result.unmatched++; continue; }
     if (dryRun) { result.observed++; continue; }
-    const observed = await ledger(owner, { action: 'observe', project: item.project, goal: item.goal, id: item.id, attempt: item.attempt, version: item.version, instance: item.instance, reason: run.state === 'completed' ? 'succeeded' : 'failed' });
+    const observed = await ledger(owner, { action: 'observe', project: item.project, goal: item.goal, id: item.id, attempt: item.attempt, version: item.version, instance: item.instance, reason: run.state === 'completed' ? 'succeeded' : 'failed', trustedTaskOutput: true });
     if (observed?.ok && !observed.duplicate) result.observed++;
   }
   return result;

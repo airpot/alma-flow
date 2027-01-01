@@ -15,3 +15,5 @@ flow-skills.json
 flow-*.json
 *.zip
 coverage/
+/local/
+/.v23-*/

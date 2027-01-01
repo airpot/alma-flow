@@ -19,6 +19,22 @@ async function boot(t, root) {
   };
   return {run,storagePath,call,hooks,tools,commands};
 }
+test('trigger command refuses missing or untrusted thread context',async t=>{
+ const p=await boot(t),trigger=p.commands.get('trigger');assert.equal(typeof trigger,'function');
+ for(const args of [[],[{threadId:'forged'}]])assert.deepEqual(await trigger(...args),{ok:false,status:'blocked',reason:'main_thread_context_required',message:'需要主线程上下文'});
+ await p.run.dispose();
+});
+test('trigger command is declared in manifest',()=>{
+ const manifest=JSON.parse(fs.readFileSync(new URL('../manifest.json',import.meta.url)));
+ assert(manifest.contributes.commands.some(c=>c.id==='trigger'));
+});
+test('work trigger uses only its host-bound main thread',async t=>{
+ const p=await boot(t);
+ assert.deepEqual(await p.call('owner',{action:'trigger'}),{ok:false,status:'blocked',reason:'not_authorized'});
+ assert.equal((await p.call('owner',{action:'trigger',threadId:'other'})).ok,false);
+ assert.equal((await p.call('owner',{action:'trigger'},'subagent:child')).ok,false);
+ await p.run.dispose();
+});
 test('规则稳定追加，保留原文，卸载后清除所有注册',async t=>{
   const {hooks,tools,run,commands}=await boot(t);
   const transform=hooks.get('chat.system.transform');
@@ -166,4 +182,28 @@ test('无效标记、未认领和暂停分别说明，不能通过连接或普�
   const a=(await call(owner,{...b,action:'claim'})).item.attempt;
   await call(owner,{...b,action:'pause',reason:'requested'});
   await reject('flow-attempt='+a,'paused');
+});
+
+test('TaskOutput error marks only its trusted bound task unknown',async t=>{
+ const p=await boot(t),{op,attempt}=await launch(p);
+ await p.hooks.get('tool.onError')({tool:'TaskOutput',context:{threadId:'owner'},args:{task_id:'other'}});
+ assert.equal((await op('status')).items[0].status,'RUNNING');
+ await p.hooks.get('tool.onError')({tool:'TaskOutput',context:{threadId:'owner'},args:{task_id:'agent1'}});
+ const item=(await op('status')).items[0];assert.equal(item.status,'UNKNOWN');assert.equal(item.attempt,attempt);assert.equal(item.needsCheck,true);
+ await p.run.dispose();
+});
+
+test('bound TaskOutput error immediately recomputes the authorized continuation',async t=>{
+ const p=await boot(t),{op}=await launch(p);await op('plan',{ids:['A','B'],terminalIds:['B'],authorization:'test'});
+ const {diskStore}=await import('../main.mjs'),store=diskStore(p.storagePath),now=Date.now();
+ const grant={project:base.project,goal:base.goal,version:base.version,owner:'owner',origin:'u',workspace:'w',model:'m',trial:false,used:0,reason:null,pending:null};
+ await store.set('alma-flow:autonomy',{owners:[{owner:'owner',current:0,grants:[grant],turns:[]}]});
+ fs.writeFileSync(path.join(p.storagePath,'relay-policy.json'),JSON.stringify({daily:true,enabledAt:now-120000}));
+ const msg=(id,role,text,metadata)=>({id,createdAt:new Date(now-30000).toISOString(),metadata,message:{role,parts:[{type:'text',text}]}});
+ const thread={id:'owner',workspaceId:'w',model:'m',metadata:{activePath:['u','a']},messages:[msg('u','user','接手本项目并持续推进开发任务直到全部交付。',{source:'app'}),msg('a','assistant','继续',{turnEndReason:'stop'})]};
+ const run={id:'owner',state:'done',busy:false,activity:{generating:false,goalRunning:false,sending:0,queuedSteers:0,pendingResumes:0,backgroundTasks:0,backgroundShells:0}};
+ let sends=0;const original=globalThis.fetch;t.after(()=>{globalThis.fetch=original});
+ globalThis.fetch=async(url,options)=>({ok:true,json:async()=>String(url).endsWith('/run-status')?run:String(url).endsWith('/subagents')?{subagents:[]}:String(url).endsWith('/send')?(sends++,{ok:true,started:true,threadId:'owner',model:'m'}):thread});
+ await p.hooks.get('tool.onError')({tool:'TaskOutput',context:{threadId:'owner'},args:{task_id:'agent1'}});
+ await new Promise(resolve=>setTimeout(resolve,50));assert.equal(sends,1);await p.run.dispose();
 });

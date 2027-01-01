@@ -24,3 +24,16 @@ test('reject unexpected files, symlinks and embedded sensitive content', t => {
   for(const file of inputs.keys())assert.ok(issues.some(x=>x.endsWith(': '+file)),file);
   assert(!issues.some(x=>x.includes('x'.repeat(32))));
 });
+
+test('root local workspace directory is not part of the release package', t => {
+  const norm = p => String(p).replace(/\\/g, '/');
+  t.mock.method(fs, 'lstatSync', p => ({
+    isDirectory: () => norm(p) === 'candidate' || norm(p) === 'candidate/local',
+    isFile: () => norm(p) === 'candidate/README.md',
+    isSymbolicLink: () => false,
+  }));
+  t.mock.method(fs, 'readdirSync', () => ['local', 'README.md']);
+  t.mock.method(fs, 'readFileSync', () => 'plain text');
+  const issues = inspect('candidate');
+  assert.ok(!issues.some(x => /local/.test(x)), issues.join('\n'));
+});

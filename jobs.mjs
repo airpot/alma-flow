@@ -1,4 +1,5 @@
-import {isAuto} from './transitions.mjs?v=3.2.0&r=state1';
+import {createHash} from 'node:crypto';
+import {isAuto} from './transitions.mjs?v=3.4.0';
 const nonempty = value => typeof value === 'string' && value.trim().length > 0;
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const main = ctx => nonempty(ctx?.threadId) && ctx.threadId !== 'cli' &&
@@ -52,7 +53,7 @@ export function createJobs(store, ledger, {verifyLocked=false}={}) {
         if ([...state.pending, ...state.acknowledged].some(row => row.attempt === attempt)) { out.cancel = true; return; }
         const now = new Date().toISOString();
         state.pending.push({ project: item.project, goal: item.goal, id: item.id, attempt, version: item.version,
-          bashId: null, status: 'unknown', startedAt: now, updatedAt: now, finishedAt: null, exitCode: null, timedOut: false });
+          bashId: null, commandFingerprint: typeof args.command === 'string' ? createHash('sha256').update(args.command).digest('hex') : null, status: 'unknown', startedAt: now, updatedAt: now, finishedAt: null, exitCode: null, timedOut: false });
         await store.set(key(owner), state);
       });
     } catch { out.cancel = true; }
@@ -67,7 +68,7 @@ export function createJobs(store, ledger, {verifyLocked=false}={}) {
         if (!attempt) return;
       } else {
         id = bashId(args);
-        if (!nonempty(id) || bashId(result) !== id) return;
+        if (!nonempty(id) || (bashId(result) !== id && !(result?.queryError === true && result?.status === 'unknown' && bashId(result) === undefined))) return;
       }
       if ([result?.threadId, result?.parentThreadId, result?.parent?.threadId].some(v => v !== undefined && v !== owner)) return;
       const snapshot = await transaction(() => stateFor(owner));
@@ -97,6 +98,7 @@ export function createJobs(store, ledger, {verifyLocked=false}={}) {
         else row.status = 'unknown';
         row.exitCode = exitCode; row.timedOut = timedOut;
         row.updatedAt = new Date().toISOString();
+        if (running && !timedOut) row.lastRunningAt = row.updatedAt;
         if(!running&&(completed||timedOut))row.finishedAt=row.updatedAt;
         await store.set(key(owner), state);
       });
@@ -131,7 +133,7 @@ export function createJobs(store, ledger, {verifyLocked=false}={}) {
       const all = [...state.pending, ...state.acknowledged].filter(row => row.bashId === input.bashId);
       if (all.length !== 1 || !state.pending.includes(all[0])) return false;
       const row = all[0];
-      if (!identity(row, input) || row.finishedAt || !['running', 'unknown', 'notice'].includes(row.status) || !Number.isFinite(Date.parse(row.startedAt)) || input.at < Date.parse(row.startedAt)) return false;
+      if (!identity(row, input) || row.finishedAt || !['running', 'unknown', 'notice'].includes(row.status) || !Number.isFinite(Date.parse(row.startedAt)) || input.at < Date.parse(row.startedAt) || input.at < Date.parse(row.lastRunningAt ?? (row.status === 'running' ? row.updatedAt : row.startedAt))) return false;
       row.status = input.exitCode === 0 ? 'check' : 'failed';
       row.exitCode = input.exitCode; row.timedOut = false;
       row.updatedAt = new Date().toISOString(); row.finishedAt = new Date(input.at).toISOString();
@@ -163,5 +165,74 @@ export function createJobs(store, ledger, {verifyLocked=false}={}) {
       });
     } catch { return { ok: false }; }
   }
-  return { before, after, list, ack, notice, recoverTerminal, dispose() { disposed = true; } };
+  // probeShell(row) returns {status:'missing'|'running'|'unknown'};
+  // run.activity.backgroundShells is the owner's host summary when supplied.
+  // readRemote(row) is trusted transport, returning a terminal original with
+  // {owner,host,root,attempt,bashId,commandFingerprint,at,exitCode}.
+  async function watchdog(owner, {scope, run, runs, probeShell, readRemote, now = Date.now()} = {}) {
+    if (disposed || !nonempty(owner)) return [];
+    const at = typeof now === 'function' ? now() : now;
+    if (!Number.isFinite(at)) return [];
+    const rows = await list(owner), results = [];
+    const snapshot=await ledger(owner,{action:'status',project:scope?.project,goal:scope?.goal});
+    if(!snapshot?.ok)return results;
+    const byAttempt=new Map();
+    for(const i of snapshot.items)byAttempt.set(i.attempt,byAttempt.has(i.attempt)?null:i);
+    for (const row of rows) {
+      if(scope && ['project','goal','version'].some(k=>scope[k]!==row[k]))continue;
+      if (!nonempty(row.bashId)) continue;
+      const item = byAttempt.get(row.attempt);
+      if (!item || item.instance!==owner||item.role!=='main'||item.attemptInvalidated||!identity(item, row)) continue;
+      const bindings = (item.attempts || []).filter(a => a.attempt === row.attempt && a.version === row.version && a.instance === owner && a.trustedBinding === true);
+      if(bindings.length!==1)continue;
+      if (row.finishedAt) {
+        if (isAuto(item) && row.status === 'failed' && Number.isInteger(row.exitCode) && row.exitCode !== 0) {
+          const action = item.status === 'DONE' ? 'correctAutoTerminal' : 'observe';
+          await ledger(owner, {action, project:row.project, goal:row.goal, id:row.id, version:row.version, attempt:row.attempt, instance:owner, reason:'failed', bashId:row.bashId, boundReceipt:true});
+        }
+        continue;
+      }
+      let classification = 'unavailable', probe;
+      if (typeof readRemote === 'function') {
+        let proof; try { proof = await readRemote(structuredClone(row)); } catch {}
+        if (proof != null) {
+          const binding = bindings.length === 1 && bindings[0].binding;
+          const valid = binding && nonempty(binding.host) && nonempty(binding.root) && binding.host === item.binding?.host && binding.root === item.binding?.root && nonempty(row.commandFingerprint) &&
+            !proof.signal&&!proof.timedOut&&!proof.timed_out&&proof.running!==true&&proof.owner === owner && proof.host === binding.host && proof.root === binding.root && proof.attempt === row.attempt &&
+            proof.bashId === row.bashId && proof.commandFingerprint === row.commandFingerprint && Number.isInteger(proof.exitCode) &&
+            Number.isFinite(proof.at) && proof.at >= Date.parse(row.startedAt) && proof.at >= Date.parse(bindings[0].startedAt) && proof.at <= at;
+          if (!valid) classification = 'conflict';
+          else if (await recoverTerminal(owner, {...row, at: proof.at, exitCode: proof.exitCode})) classification = 'terminal';
+          else classification = 'conflict';
+        }
+      }
+      if (classification === 'unavailable' && typeof probeShell === 'function') {
+        try { probe = await probeShell(structuredClone(row)); } catch { probe = { status: 'query_error' }; }
+        if(probe?.status==='terminal'&&probe.owner===owner&&probe.attempt===row.attempt&&probe.bashId===row.bashId&&
+          !probe.signal&&!probe.timedOut&&probe.running!==true&&Number.isInteger(probe.exitCode)&&Number.isFinite(probe.at)&&probe.at<=at){
+          classification=await recoverTerminal(owner,{...row,exitCode:probe.exitCode,at:probe.at})?'terminal':'conflict';
+        }
+      }
+      if (classification === 'terminal' && isAuto(item)) {
+        const current = (await list(owner)).find(r => identity(r, row) && r.bashId === row.bashId);
+        if (current) {
+          const action = item.status === 'DONE' && current.exitCode !== 0 ? 'correctAutoTerminal' : 'observe';
+          await ledger(owner, {action, project:row.project, goal:row.goal, id:row.id, version:row.version, attempt:row.attempt, instance:owner, reason:current.exitCode === 0 ? 'succeeded' : 'failed', bashId:row.bashId, boundReceipt:true});
+        }
+      }
+      if (classification === 'unavailable' && (probe?.status === 'missing' || (probe?.status === 'query_error' && row.status === 'running') || (probe?.status!=='running' && run?.id === owner && run.activity?.backgroundShells === 0 && row.status === 'running'))) {
+        await transaction(async () => {
+          if (disposed || !await stillOwned(owner, item)) return;
+          const state = await stateFor(owner), current = state.pending.find(r => identity(r, row) && r.bashId === row.bashId);
+          if (!current || current.finishedAt || !['running','unknown','notice'].includes(current.status)) return;
+          current.status = 'unknown'; current.timedOut = false; current.updatedAt = new Date(at).toISOString();
+          await store.set(key(owner), state);
+        });
+        classification = 'investigate';
+      } else if (classification === 'unavailable' && probe?.status === 'running') classification = 'running';
+      results.push({bashId: row.bashId, attempt: row.attempt, classification});
+    }
+    return results;
+  }
+  return { before, after, list, ack, notice, recoverTerminal, watchdog, dispose() { disposed = true; } };
 }

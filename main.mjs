@@ -1,21 +1,22 @@
+import {createBusinessVerifier} from './business-auth.mjs?v=3.4.0';
 import { mkdir, open, readFile, rename, rm, rmdir } from 'node:fs/promises';
 import { setTimeout as delay } from 'node:timers/promises';
 import { join } from 'node:path';
 import { createHash, randomUUID } from 'node:crypto';
-import { mountSetup } from './setup/wizard.mjs?v=3.2.0';
-import {createReview} from './review.mjs?v=3.2.0&r=state1';
-import {schedule} from './schedule.mjs?v=3.2.0&r=state2';
-import {isAuto} from './transitions.mjs?v=3.2.0&r=state1';
-import {createHandoff} from './handoff.mjs?v=3.2.0&r=state12';
-import {createEntry} from './entry.mjs?v=3.2.0';
-import {supervisor} from './supervisor.mjs?v=3.2.0&r=state1';
-import { createLedger } from './ledger.mjs?v=3.2.0&r=state1';
-import { routeContext, summarizeEvidence } from './context.mjs?v=3.2.0';
-import { recoverOutput } from './relay.mjs?v=3.2.0';
-import { createReminder } from './reminder.mjs?v=3.2.0';
-import { makeDesktop, panelFields, panelActions } from './desktop.mjs?v=3.2.0';
+import { mountSetup } from './setup/wizard.mjs?v=3.4.0';
+import {createReview} from './review.mjs?v=3.4.0';
+import {schedule} from './schedule.mjs?v=3.4.0';
+import {isAuto} from './transitions.mjs?v=3.4.0';
+import {createHandoff} from './handoff.mjs?v=3.4.0';
+import {createEntry} from './entry.mjs?v=3.4.0';
+import {supervisor} from './supervisor.mjs?v=3.4.0';
+import { createLedger } from './ledger.mjs?v=3.4.0';
+import { routeContext, summarizeEvidence } from './context.mjs?v=3.4.0';
+import { recoverOutput } from './relay.mjs?v=3.4.0';
+import { createReminder } from './reminder.mjs?v=3.4.0';
+import { makeDesktop, panelFields, panelActions } from './desktop.mjs?v=3.4.0';
 
-const marker = '[Alma flow v3.2]';
+const marker = '[Alma flow v3.4]';
 const toolName = 'plugin--alma-flow--work';
 const rules = `${marker} 仅用于软件开发协作，沿用用户授权、项目规则和原有角色分工。以下细化初步需求入口。只讨论、审阅、写文档或做原型时止于用户目标，不自行实施。小修从简。
 明确持续开发至交付时，首个动作使用 ToolSearch 查找 plugin--alma-flow--work 并调用 board。若已有 intake，就派 Task(agent_id=project-manager) 盘点；不要重新建目标。自动计划会登记子任务和后台命令，核对返回的 flow 与 board 逐项验收，按独立写入范围在同一轮并发派 developer，测试完成回读后再 close。遇到 intake_required 或 Write/Edit 被拦截，先完成统筹，不绕过。自动接续提醒不扩大原授权。不要用文字承诺代替执行。本人消息是否改变目标由你按语义理解：只有明确叫停、暂停接续、撤回授权或转入无关新目标时，调用 work action=stopContinuation；询问进度、抱怨并行不足或关心卡住都属于原目标，立即继续并补足并行。并行度硬要求：回复前盘点在途与未完成任务；有互不依赖且写范围/资源不冲突的就同轮一次性补满并行 Task（共享资源仅该动作排队），不得等催或只报队列；确无可并行且已有在途才简短报阻塞。
@@ -73,7 +74,7 @@ const fields = {
   instance:'宿主返回的任务或进程标识', evidence:'已核对的非敏感证据引用',
   reason:'原因，reconcile 仅用 not_started/running/done/failed', checkAt:'下次检查时间 ISO 8601', authorization:'授权范围或明确恢复依据'
 };
-const actions = [...panelActions,'requirement','signoff','plan','close','route','routeDesign','stages','phase','ackJob','reassign','status','board','summary','add','authorize','claim','start','checkpoint','done','wait','block','pause','resume','cancel','unknown','reconcile','revise','unlock','stopContinuation'];
+const actions = [...panelActions,'requirement','signoff','plan','close','route','routeDesign','stages','phase','ackJob','reassign','status','board','summary','add','authorize','claim','start','checkpoint','done','wait','block','pause','resume','cancel','unknown','reconcile','revise','unlock','stopContinuation','trigger'];
 const integer={type:'integer',minimum:0}, flag={type:'boolean'};
 const parameters = {type:'object',additionalProperties:false,required:['action'],properties:{
   ...panelFields,
@@ -170,8 +171,10 @@ function board(state,{id,project,goal}) {
     const i=state.items.find(r=>r.id===n.id&&r.goal===n.goal&&r.project===n.project);
     const a=i.attempts?.find(x=>x.attempt===i.attempt);
     const unbound=!isAuto(i)&&['CLAIMED','DISPATCHED'].includes(i.status)&&!i.instance;
-    return {...n,phases:a?.phases??[],...(unbound?{kind:'check',diagnostic:i.status==='CLAIMED'?'await_start':'await_receipt'}:{}),next:n.action,status:i.status,version:i.version,instance:i.instance,attempt:i.attempt,
+    const businessReady=!i.businessId||!!state.businessSnapshot?.ready?.some(x=>x.id===i.id&&x.project===i.project&&x.goal===i.goal&&x.version===i.version);
+    return {...n,phases:a?.phases??[],...(unbound?{kind:'check',diagnostic:i.status==='CLAIMED'?'await_start':'await_receipt'}:n.kind==='ready'&&!businessReady?{kind:'blocked',diagnostic:'business_not_ready'}:{}),next:n.action,status:i.status,version:i.version,instance:i.instance,attempt:i.attempt,
       binding:i.binding??null,resource:i.resource,depends:i.depends,holdsResource:i.holdsResource,
+      ...(i.businessId?{businessId:i.businessId,step:i.step,revision:i.revision,ready:businessReady&&n.kind==='ready'}:{}),
       progressAt:i.updatedAt,checkpointAt:a?.checkpointAt??null,dispatchObservedAt:a?.dispatchedAt??null,
       receiptObservedAt:a?.observedAt??a?.receiptAt??null,actualStart:a?.actualStart??null,
       actualEnd:a?.actualEnd??null,actualSource:a?.actualSource??null,cost:null,
@@ -192,7 +195,8 @@ function board(state,{id,project,goal}) {
 export async function activate(context) {
   let disposed=false;
   const store=diskStore(context.storagePath);
-  const rawLedger=createLedger({...store,exclusive:run=>store.exclusive(()=>disposed?{ok:false,error:'插件已停用'}:run())},{strict:true});
+  const verifyBusiness=createBusinessVerifier(context,store);
+  const rawLedger=createLedger({...store,exclusive:run=>store.exclusive(()=>disposed?{ok:false,error:'插件已停用'}:run())},{strict:true,verifyBusiness});
   // The native tool wrapper provides an empty threadId. Bind the host-owned arguments by identity.
   const invocation=new WeakMap();
   const count={reminders:0,recovered:0,prompts:0,bindings:0,calls:0,events:0,notices:0,registered:0,errors:0};
@@ -242,10 +246,12 @@ export async function activate(context) {
     const current=await handoff.status(owner);
     const grant=current&&(!scope.project||scope.project===current.project&&scope.goal===current.goal)?current:null;
     const autonomy=grant?{used:grant.used,limit:grant.limit,expiresAt:grant.expiresAt,reason:grant.reason,pending:!!grant.pending}:null;
+    const dispatch=schedule(state,{grant:grant?{...current,owner}:null});
     const preview=await review.project(owner,state,grant,scope);
+    preview.ready=preview.ready.filter(r=>{const item=state.items.find(i=>i.id===r.id&&i.project===r.project&&i.goal===r.goal);return !item?.businessId||state.businessSnapshot?.ready?.some(x=>x.id===r.id&&x.project===r.project&&x.goal===r.goal&&x.version===r.version)});
     for(const r of result.rows){const j=relevantJobs.find(x=>x.project===r.project&&x.goal===r.goal&&x.id===r.id&&x.attempt===r.attempt);if(j&&j.status!=='running'&&!['PAUSED','CANCELLED'].includes(r.status)){r.kind='check';r.diagnostic='job_'+j.status;r.pendingCheck=true}}
     if(preview.reviewQueue.length)result.relay.waitMs=0;
-    return {...result,transitions:state.transitions??[],designQueue:state.designQueue??[],continuity,jobs,plans,autonomy,entry:await entry.describe(owner,state),...preview};
+    return {...result,...(state.businessSnapshot?.reason?{businessReason:state.businessSnapshot.reason}:{}),transitions:state.transitions??[],designQueue:state.designQueue??[],continuity,jobs,plans,autonomy,dispatchPlan:dispatch.dispatchPlan,dispatchFault:dispatch.dispatchFault,entry:await entry.describe(owner,state),...preview};
   };
   const tracker=completionTracker(ledger,count);
   const afterTask=async event=>{
@@ -394,6 +400,7 @@ export async function activate(context) {
     if(disposed||!owner) return {ok:false,error:'缺少主线程执行上下文或已停用，未读写记录'};
     count.calls++;
     if(Object.keys(args).some(k=>!Object.hasOwn(parameters.properties,k)))return {ok:false,error:'未知字段'};
+    if(args.action==='trigger')return Object.keys(args).length===1?handoff.trigger(owner):{ok:false,error:'trigger 不接受目标参数'};
     if(args.action==='offer'){
       const refused=await control.guard(owner,args);if(refused)return refused;
     }
@@ -415,6 +422,7 @@ export async function activate(context) {
     try {
       if(args.action==='board')return withIssue(owner,await inspect(owner,args));
       if(args.action==='ackJob'){
+        if(['project','goal','version','id','attempt','evidence'].some(k=>!args[k]?.trim()))return {ok:false,error:'ackJob 必填 project、goal、version、id、attempt、evidence，原执行有 bashId 时也须填写；请从原记录核对填写'};
         const ack=await control.jobs.ack(owner,args);if(!ack.ok)return ack;
         const pending=await inspect(owner);return {...ack,reviewQueue:pending.reviewQueue,ready:pending.ready};
       }
@@ -449,7 +457,17 @@ export async function activate(context) {
     context.events.on('chat.system.transform',transform),
     context.events.on('tool.willExecute',before),
     context.events.on('tool.onError',async event=>{
-      if(!disposed&&event.tool==='Bash'&&isMain(event.context))await control.jobs.after({...event,result:{status:'unknown',timedOut:true}});
+      if(disposed||!isMain(event.context))return;
+      try{
+        if(event.tool==='Bash')await control.jobs.after({...event,result:{status:'unknown',timedOut:true}});
+        if(event.tool==='BashOutput')await control.jobs.after({...event,result:{status:'unknown',queryError:true}});
+        if(event.tool==='TaskOutput'&&typeof event.args?.task_id==='string'){
+          const owner=event.context.threadId,state=await ledger(owner,{action:'status'});
+          const matches=state.items?.filter(i=>['RUNNING','WAITING'].includes(i.status)&&i.instance===event.args.task_id&&!i.attemptInvalidated&&i.attempts?.some(a=>a.trustedBinding===true&&a.attempt===i.attempt&&a.version===i.version&&a.instance===i.instance))??[];
+          if(matches.length===1){const {project,goal,id,version,attempt}=matches[0];await ledger(owner,{action:'unknown',project,goal,id,version,attempt,reason:'task_output_error',next:'核实原任务执行状态'});}
+        }
+        if(['Bash','BashOutput','TaskOutput'].includes(event.tool))await handoff.trigger(event.context.threadId);
+      }catch{count.errors++;}
     }),
     context.events.on('tool.didExecute',async(event,out)=>{
       if(disposed||!isMain(event.context))return;
@@ -460,14 +478,15 @@ export async function activate(context) {
          invocation.get(event.args)===event.context.threadId){
         out.result=await execute(event.args);return;
       }
-      try{const e=await entry.promote(event);await afterTask(e);await entry.feedback(e,out)}catch{count.errors++}
+      try{const e=await entry.promote(event);await afterTask(e);await entry.feedback(e,out);if(['Task','TaskOutput','Bash','BashOutput',toolName,'alma-flow.work'].includes(event.tool)&&!([toolName,'alma-flow.work'].includes(event.tool)&&event.args?.action==='board'))await handoff.trigger(event.context.threadId)}catch{count.errors++}
     }),
-    context.events.on('chat.subagent.didComplete',async event=>{if(!disposed)try{await tracker.finish(event);await desktop.onReply(event);}catch{count.errors++;}}),
+    context.events.on('chat.subagent.didComplete',async event=>{if(!disposed)try{await tracker.finish(event);await desktop.onReply(event);if(isMain({threadId:event.threadId}))await handoff.trigger(event.threadId);}catch{count.errors++;}}),
     context.tools.register('work',{
-      description:'主对话台账。每一步 done 前必须有有效后继或明确终点。route 按原项及 attempt，decision=link 另给 sourceId 指向真实后继；blocked 给 role、reason、next、checkAt；terminal 给 reason，设计仅限 scope=design-only。均须 evidence 和 authorization。board 返回 reviewQueue、ready、diagnostics 和 nextCheckAt。主控分阶段命令在启动前按认领用 stages 传 ids 与 authorization，phase 带 stage、bashId、attempt、evidence 逐项核实。首项 add 后 plan 带 ids、terminalIds、authorization，close 带 evidence。主控 role=main，只能用当前线程 ID 启动。子智能体由宿主回执绑定，不能手填。reassign 带新 role、reason、authorization，已认领须附 attempt。长命令按 description 首行绑定，ackJob 需 bashId、attempt 和 evidence。派单与台账查询无需面板配对。Task 被取消可查 board/status 的 dispatchIssue（本线程最近五分钟内的拒因）。portfolio 必填 project、goal、op。list 查产品清单，define 带 uid/module/title/revision/checks（同目标验收条件 id 与 label）及 authorization；scope 需已确认 ids、label、evidence；deliver 另需实际凭据。preview/import 使用 plan，真实导入须本人确认。requirement 以 project/goal/id/version、title、criteria、depends 和 authorization 登记独立需求，改版带 previousVersion。签收 signoff 另带 qaId、QA attempt、evidence 和 authorization。connect 用本人提供的窗口编号 view 配对。overview 查本线程历史。requests 查申请。project 按项目汇总。preview 只读检查 manifest；import、offer、accept 需用户本人另行确认。arm 需可信费用上限。board 返回本线程优先级、待核查及原生等待建议 relay.waitMs；status 默认活动项，detail=full 含历史；summary 仅归纳脱敏报告。变更带 project/goal/id/version。add 需 role/stage/next/authorization，按依赖顺序登记。claim 后标记派单，start 带 instance，执行回执带 attempt。checkpoint 可带 next 和短证据。done 需 evidence。wait 需 reason/next/checkAt，unknown 或 block 需 reason/next，reconcile 需 reason/evidence/next。版本变更后复核再 authorize。禁止保存密钥与正文。',
+      description:'主对话台账。每一步 done 前必须有有效后继或明确终点。route 按原项及 attempt，decision=link 另给 sourceId 指向真实后继；blocked 给 role、reason、next、checkAt；terminal 给 reason，设计仅限 scope=design-only。均须 evidence 和 authorization。board 返回 reviewQueue、ready、diagnostics 和 nextCheckAt。主控分阶段命令在启动前按认领用 stages 传 ids 与 authorization，phase 带 stage、bashId、attempt、evidence 逐项核实。首项 add 后 plan 带 ids、terminalIds、authorization，close 带 evidence。主控 role=main，只能用当前线程 ID 启动。子智能体由宿主回执绑定，不能手填。reassign 带新 role、reason、authorization，已认领须附 attempt。长命令按 description 首行绑定，ackJob 必填 project、goal、version、id、attempt、evidence，原执行有 bashId 时也须填写。派单与台账查询无需面板配对。Task 被取消可查 board/status 的 dispatchIssue（本线程最近五分钟内的拒因）。portfolio 必填 project、goal、op。list 查产品清单，define 带 uid/module/title/revision/checks（同目标验收条件 id 与 label）及 authorization；scope 需已确认 ids、label、evidence；deliver 另需实际凭据。preview/import 使用 plan，真实导入须本人确认。requirement 以 project/goal/id/version、title、criteria、depends 和 authorization 登记独立需求，改版带 previousVersion。签收 signoff 另带 qaId、QA attempt、evidence 和 authorization。connect 用本人提供的窗口编号 view 配对。overview 查本线程历史。requests 查申请。project 按项目汇总。preview 只读检查 manifest；import、offer、accept 需用户本人另行确认。arm 需可信费用上限。board 返回本线程优先级、待核查及原生等待建议 relay.waitMs；status 默认活动项，detail=full 含历史；summary 仅归纳脱敏报告。变更带 project/goal/id/version。add 需 role/stage/next/authorization，按依赖顺序登记。claim 后标记派单，start 带 instance，执行回执带 attempt。checkpoint 可带 next 和短证据。done 需 evidence。wait 需 reason/next/checkAt，unknown 或 block 需 reason/next，reconcile 需 reason/evidence/next。版本变更后复核再 authorize。禁止保存密钥与正文。',
       parameters,execute
     }),
-    context.commands.register('health',()=>({version:'3.2.0',...count}))
+    context.commands.register('health',()=>({version:'3.4.0',...count})),
+    context.commands.register('trigger',()=>({ok:false,status:'blocked',reason:'main_thread_context_required',message:'需要主线程上下文'}))
   ];
   subscriptions.push(mountSetup(context));
   const desktop=makeDesktop({context,store,ledger,getAutonomy:handoff.status,subscriptions,count,wakeAdapter:context.flowWakeAdapter});

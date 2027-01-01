@@ -1,11 +1,11 @@
 import {createHash} from 'node:crypto';
-import {portfolioFields} from './portfolio.mjs?v=3.2.0';
+import {portfolioFields} from './portfolio.mjs?v=3.4.0';
 import {readFileSync} from 'node:fs';
-import {createBridge,browserBridge} from './bridge.mjs?v=3.2.0';
-import {panelHTML} from './view.mjs?v=3.2.0';
-import {projectSnapshot} from './metrics.mjs?v=3.2.0';
-import {createTransfer} from './transfer.mjs?v=3.2.0';
-import {createWake} from './wake.mjs?v=3.2.0';
+import {createBridge,browserBridge} from './bridge.mjs?v=3.4.0';
+import {panelHTML} from './view.mjs?v=3.4.0';
+import {projectSnapshot} from './metrics.mjs?v=3.4.0';
+import {createTransfer} from './transfer.mjs?v=3.4.0';
+import {createWake} from './wake.mjs?v=3.4.0';
 
 const validId=id=>typeof id==='string'&&/^[a-zA-Z0-9_-]{6,100}$/.test(id);
 const fail=error=>({ok:false,error});

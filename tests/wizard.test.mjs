@@ -29,7 +29,7 @@ async function mock(t){
 }
 test('activation is passive, no settings requests, dispose unregisters setup',async t=>{
   const x=await mock(t);const plugin=await activate(x.ctx);
-  assert.equal(typeof x.commands.setup,'function');assert.equal(x.commands.health().version,'3.2.0');
+  assert.equal(typeof x.commands.setup,'function');assert.equal(x.commands.health().version,'3.4.0');
   const out={};await x.events['chat.system.transform']({systemPrompt:'base'},out);assert.match(out.systemPrompt,/project-manager/);
   plugin.dispose();assert.equal(x.commands.setup,undefined);assert.equal(x.calls.length,0);
 });

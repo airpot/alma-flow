@@ -1,5 +1,8 @@
-import {assessContinuity} from './continuity.mjs?v=3.2.0&r=state1';
-import {createJobs} from './jobs.mjs?v=3.2.0';
+import {createBusinessVerifier,successors} from './business-auth.mjs?v=3.4.0';
+import {assessContinuity} from './continuity.mjs?v=3.4.0';
+import {createJobs} from './jobs.mjs?v=3.4.0';
+import {openWorkspaceReader,readWorkspaceBoard} from './workspace-reader.mjs?v=3.4.0';
+import {qualifyBusinessSnapshot} from './business-tasks.mjs?v=3.4.0';
 
 const text=x=>typeof x==='string'&&x.trim().length>0;
 const fail=error=>({ok:false,error});
@@ -50,6 +53,19 @@ export function supervisor({context,store,ledger,notify,stopped}){
   async function inspect(owner,filter={}){
     const state=await ledger(owner,{action:'status',project:filter.project,goal:filter.goal});
     if(!state.ok)return state;
+    try{
+      let read=null,reason='plan_unavailable';
+      if(typeof context.flowBusinessSnapshot==='function')read=await context.flowBusinessSnapshot(owner,filter);
+      else {
+        const all=await ledger(owner,{action:'status'}),plans=all?.ok?all.plans?.filter(p=>!p.closed)??[]:[];
+        const plan=plans.length===1?plans[0]:null;
+        if(plan&&(!filter.project||filter.project===plan.project)&&(!filter.goal||filter.goal===plan.goal)&&['project','goal','version'].every(k=>text(plan[k]))){
+          const raw=await readWorkspaceBoard(owner,{project:plan.project,goal:plan.goal,version:plan.version},context,code=>{reason=code});
+          if(raw)read=qualifyBusinessSnapshot(raw,{...state,jobs:state.jobs??[]});
+        }
+      }
+      state.businessSnapshot=read&&typeof read==='object'?read: {source:'unavailable',reason,revision:'unavailable',digest:'unavailable',readAt:null,complete:false,total:null,ready:[],bindings:[]};
+    }catch{state.businessSnapshot={source:'unavailable',reason:'read_failed',revision:'unavailable',digest:'unavailable',readAt:null,complete:false,total:null,ready:[],bindings:[]}}
     state.jobs??=[];
     return {...state,continuity:assessContinuity(state)};
   }
@@ -58,8 +74,8 @@ export function supervisor({context,store,ledger,notify,stopped}){
     const s=await inspect(owner);
     if(!s.ok||stopped())return;
     const c=s.continuity;
-    if(!s.plans?.some(p=>!p.closed)&&!s.jobs.length&&!s.next.some(n=>['inflight','ready','check','waiting'].includes(n.kind)))return;
-    const signature=JSON.stringify([c.action,c.ready,c.verify,c.missing,c.unplanned,s.jobs.map(j=>[j.bashId,j.status]),s.items.filter(i=>!['DONE','CANCELLED'].includes(i.status)).map(i=>[i.id,i.status,i.updatedAt])]);
+    if(!s.plans?.some(p=>!p.closed)&&!s.jobs.length&&!s.next.some(n=>['inflight','ready','check','waiting'].includes(n.kind))&&!s.businessSnapshot?.ready?.length)return;
+    const signature=JSON.stringify([c.action,c.ready,c.verify,c.missing,c.unplanned,s.businessSnapshot?.revision,s.businessSnapshot?.digest,s.jobs.map(j=>[j.bashId,j.status]),s.items.filter(i=>!['DONE','CANCELLED'].includes(i.status)).map(i=>[i.id,i.status,i.updatedAt])]);
     if(!c.canClose&&seen.get(owner)!==signature){
       seen.delete(owner);if(seen.size>=128)seen.delete(seen.keys().next().value);seen.set(owner,signature);
       notify();
@@ -84,5 +100,18 @@ export function supervisor({context,store,ledger,notify,stopped}){
     }
     return null;
   }
-  return {validate,guard,inspect,changed,jobs,listRuns:async()=>(await host('subagents')).subagents,dispose(){jobs.dispose();seen.clear()}};
+  async function workspaceProbe(owner,grant,thread){
+    if(!context.storagePath||!grant.version)return;
+    try {
+      const reader=await openWorkspaceReader(owner,grant,context);
+      if(reader)return row=>reader.probe(row,thread);
+    } catch { /* Missing remote access does not invalidate the grant. */ }
+  }
+  const verifyBusiness=createBusinessVerifier(context,store);
+  async function followUp(owner,state){
+    const snap=state.businessSnapshot;
+    if(!snap?.qualified||!state.items.some(i=>i.step==='triage'&&(i.observed||i.status==='DONE')))return [];
+    return successors(state,await verifyBusiness(owner,snap));
+  }
+  return {validate,guard,inspect,changed,jobs,workspaceProbe,followUp,probeShell:typeof context.flowProbeShell==='function'?context.flowProbeShell:undefined,readRemote:typeof context.flowReadRemote==='function'?context.flowReadRemote:undefined,listRuns:async()=>(await host('subagents')).subagents,dispose(){jobs.dispose();seen.clear()}};
 }

@@ -1,23 +1,36 @@
-import {schedule} from './schedule.mjs?v=3.2.0&r=state2';
-import {reconcileReceipts} from './receipts.mjs?v=3.2.0&r=state1';
+import {planTriage as defaultPlanTriage} from './triage.mjs?v=3.4.0';
+import {schedule} from './schedule.mjs?v=3.4.0';
+import {reconcileReceipts} from './receipts.mjs?v=3.4.0';
 
 const key=owner=>'review:'+owner;
 const inScope=(n,f)=>(!f.id||n.id===f.id)&&(!f.project||n.project===f.project&&n.goal===f.goal);
 const promise=text=>typeof text==='string'&&/(?:我|稍后|下一步|随后|之后|再|自动|立即|接着|等.{0,30}后).{0,24}(?:继续|接着|跟进|推进|派发|回读|合并|提交|复查)|\bI(?:'ll| will) (?:resume|continue|follow up)/i.test(text.slice(-1200));
 
-export function createReview({store,ledger,control,stopped}){
+export function createReview({store,ledger,control,stopped,planTriage=defaultPlanTriage}){
   const syncing=new Map();
   async function sync(owner,thread,run,grant){
     if(stopped()||thread?.id!==owner||run?.id!==owner||!grant?.project||!grant.goal||grant.reason)return;
     if(syncing.has(owner))return syncing.get(owner);
     const job=(async()=>{
-      const runs=await control.listRuns();
+      const runs=await control.listRuns().catch(()=>null);
       if(stopped())return;
       const scope={project:grant.project,goal:grant.goal};
       const scopedLedger=(id,x)=>ledger(id,{...x,...scope});
-      const jobs={...control.jobs,list:async id=>(await control.jobs.list(id)).filter(j=>inScope(j,scope))};
-      const result=await reconcileReceipts({owner,thread,runs,ledger:scopedLedger,jobs});
-      const s=await control.inspect(owner,scope);if(!s.ok||stopped())return;
+      const jobs={...control.jobs,list:async id=>(await control.jobs.list(id)).filter(j=>inScope(j,scope)&&j.version===grant.version)};
+      const result=await reconcileReceipts({owner,thread,runs,ledger:scopedLedger,jobs,version:grant.version});
+      if(typeof control.jobs.watchdog==='function'){
+        const probeShell=control.probeShell??await control.workspaceProbe?.(owner,grant,thread);
+        await control.jobs.watchdog(owner,{scope:{...scope,version:grant.version},run,runs,probeShell,readRemote:control.readRemote,now:Date.now()});
+      }
+      let s=await control.inspect(owner,scope);if(!s.ok||stopped())return;
+      if(grant.version){
+        const steps=await planTriage(s.businessSnapshot,s);
+        if(Array.isArray(steps)&&control.followUp)steps.push(...await control.followUp(owner,s));
+        if(Array.isArray(steps)&&steps.length&&!stopped()){
+          const adopted=await ledger(owner,{...scope,version:grant.version,action:'adopt',revision:s.businessSnapshot?.revision,steps});
+          if(adopted?.ok){s=await control.inspect(owner,scope);if(!s.ok||stopped())return}
+        }
+      }
       const mismatch=s.jobs.filter(j=>j.status==='running').length>run.activity?.backgroundShells;
       await save(owner,s,undefined,{...scope,mismatch,checkedAt:Date.now()});
       return result;

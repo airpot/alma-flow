@@ -33,12 +33,12 @@ test('T07 old auto mirror alone cannot trigger business dispatch',()=>{
  assert.notEqual(decision.reason,'auto_work');assert.equal(decision.action,'wait');
 });
 
-test('T15 dispatch gap explicitly distinguishes unknown from verified business work',()=>{
+test('T15 self-reported bindings cannot clear a verified business dispatch deficit',()=>{
  const items=['a','b','c'].map(id=>({project:'p',goal:'g',version:'v',id,status:'READY'}));
  const unknown=schedule({ok:true,items:[],next:[],jobs:[],plans:[]});assert.equal(unknown.dispatchGap.status,'unknown');
- const businessSnapshot={complete:true,source:'test-source',revision:'v1',project:'p',goal:'g',version:'v',ready:items,bindings:[items[0]]};
- const state={ok:true,items,next:items.map(i=>({...i,kind:'ready'})),jobs:[],plans:[],businessSnapshot};
- for(let tick=0;tick<3;tick++){const result=schedule(state);assert.equal(result.dispatchGap.status,'known');assert.deepEqual(result.dispatchGap.unbound.map(x=>x.id),['b','c']);}
+ const businessSnapshot={complete:true,source:'test-source',revision:'v1',digest:'d1',readAt:'2026-12-31T00:00:00Z',total:3,project:'p',goal:'g',version:'v',ready:items,bindings:[items[0]]};
+ const state={ok:true,items,next:items.map(i=>({...i,kind:'ready'})),jobs:[],plans:[],currentScope:{project:'p',goal:'g',version:'v'},businessSnapshot};
+ for(let tick=0;tick<3;tick++){const result=schedule(state);assert.equal(result.dispatchGap.status,'known');assert.deepEqual(result.dispatchGap.unfulfilled.map(x=>x.id),['a','b','c']);}
 });
 
 test('T01 handoff fourth run-status turns busy before send',async()=>{

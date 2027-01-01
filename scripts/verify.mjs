@@ -2,7 +2,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 
-const original = ['transitions.mjs','review.mjs','schedule.mjs','receipts.mjs','autonomy.mjs','handoff.mjs','entry.mjs', 'supervisor.mjs', 'jobs.mjs', 'continuity.mjs', 'bridge.mjs', 'catalog.mjs', 'context.mjs', 'desktop.mjs', 'exchange.mjs', 'ledger.mjs', 'main.mjs', 'manifest.json', 'metrics.mjs', 'portfolio.mjs', 'relay.mjs', 'reminder.mjs', 'transfer.mjs', 'tweetnacl.cjs', 'tweetnacl.LICENSE', 'view.mjs', 'wake.mjs'];
+const original = ['transitions.mjs','review.mjs','schedule.mjs','dispatch-deficit.mjs','business-tasks.mjs','workspace-reader.mjs','receipts.mjs','autonomy.mjs','handoff.mjs','entry.mjs', 'supervisor.mjs', 'jobs.mjs', 'continuity.mjs', 'bridge.mjs', 'catalog.mjs', 'context.mjs', 'desktop.mjs', 'exchange.mjs', 'ledger.mjs', 'main.mjs', 'manifest.json', 'metrics.mjs', 'portfolio.mjs', 'relay.mjs', 'reminder.mjs', 'transfer.mjs', 'tweetnacl.cjs', 'tweetnacl.LICENSE', 'view.mjs', 'wake.mjs'];
+original.push('business-auth.mjs', 'triage.mjs');
 const rootFiles = new Set([...original, 'README.md', 'CHANGELOG.md', 'THIRD_PARTY.md', '.gitignore', '.gitattributes', 'package.json']);
 const allowed = /^(?:setup\/[^/]+\.mjs|agents\/profiles\.json|presets\/[^/]+\.json|skills\/flow-[^/]+\/SKILL\.md|templates\/[^/]+\.md|scripts\/[^/]+\.mjs|tests\/[^/]+\.test\.mjs|docs\/[^/]+\.md)$/;
 const directories = /^(?:setup|agents|presets|skills|skills\/flow-[^/]+|templates|scripts|tests|docs)$/;
@@ -19,7 +20,7 @@ export function inspect(root) {
       if (relative && !directories.test(relative)) { issues.push(`Unexpected directory: ${relative}`); return; }
       let entries;
       try { entries = fs.readdirSync(absolute); } catch { issues.push(`Cannot read directory: ${relative || 'root'}`); return; }
-      for (const name of entries.sort()) if (relative || name !== '.git') visit(relative ? `${relative}/${name}` : name);
+      for (const name of entries.sort()) if (relative || (name !== '.git' && name !== 'local')) visit(relative ? `${relative}/${name}` : name);
     } else if (stat.isFile()) {
       if (!rootFiles.has(relative) && !allowed.test(relative)) { issues.push(`Unexpected file: ${relative}`); return; }
       try { files.set(relative, fs.readFileSync(absolute, 'utf8')); } catch { issues.push(`Cannot read file: ${relative}`); }

@@ -1,7 +1,7 @@
 // Called inside the existing ledger transaction, after the owner index has been checked.
 import {createHash} from 'node:crypto';
-import {changeCatalog,projectCatalog} from './catalog.mjs?v=3.2.0';
-import {exportPlan,previewPlan,qualityIssues} from './exchange.mjs?v=3.2.0';
+import {changeCatalog,projectCatalog} from './catalog.mjs?v=3.4.0';
+import {exportPlan,previewPlan,qualityIssues} from './exchange.mjs?v=3.4.0';
 const fail=error=>({ok:false,error});
 const digest=value=>createHash('sha256').update(JSON.stringify(value)).digest('hex');
 const short=s=>typeof s==='string'&&s.trim()&&s.length<=200&&!/[\r\n<>]|(?:密码|密钥|secret|bearer|api[_-]?key|pass\x77ord|token|\bsk[-_])/i.test(s);

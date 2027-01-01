@@ -1,8 +1,9 @@
-import {assignRoute,transition,transitions,designQueue,isAuto} from './transitions.mjs?v=3.2.0&r=state1';
+import {assignRoute,transition,transitions,designQueue,isAuto} from './transitions.mjs?v=3.4.0';
 export {designQueue};
 import { createHash, randomUUID } from 'node:crypto';
-import {assessContinuity} from './continuity.mjs?v=3.2.0&r=state1';
-import {portfolio} from './portfolio.mjs?v=3.2.0';
+import path from 'node:path';
+import {assessContinuity} from './continuity.mjs?v=3.4.0';
+import {portfolio} from './portfolio.mjs?v=3.4.0';
 
 /*
  * createLedger(store)(threadId, input) -> JSON response.
@@ -43,6 +44,7 @@ const validTime = x => {
   return date.getUTCFullYear() === year && date.getUTCMonth() === month - 1 && date.getUTCDate() === day;
 };
 const shortRef = x => typeof x === 'string' && x.trim().length > 0 && x.length <= 256 && /^[\p{L}\p{N} ._:\\/@#-]+$/u.test(x) && !/\b(?:token|pass\x77ord|secret|authorization)\s*[:=]/i.test(x);
+const businessId = x => typeof x === 'string' && x.length > 0 && x.length <= 256 && !/[\u0000-\u001f\u007f-\u009f]/.test(x);
 const terminal = new Set(['DONE', 'CANCELLED']);
 const clone = x => JSON.parse(JSON.stringify(x));
 function completeAuto(item, at) {
@@ -102,6 +104,13 @@ function validSignoff(group, req, input) {
   });
 }
 
+function permittedStep(grant,item,items){
+  if(item.step==='triage'||!Array.isArray(grant.businessSteps))return true;
+  const row=grant.businessSteps.find(x=>x.businessId===item.businessId&&x.step===item.step);
+  if(!row||row.role!==item.role||row.writeScope!==item.writeScope||(row.resource??null)!==(item.resource??null))return false;
+  const deps=item.depends.map(id=>items.find(x=>x.id===id&&x.businessId===item.businessId)?.step);
+  return JSON.stringify(deps)===JSON.stringify(['triage',...row.depends]);
+}
 const released=i=>i.status==='DONE'&&!i.needsCheck&&!i.attemptInvalidated&&!(i.route?.attempt===i.attempt&&i.route?.version===i.version&&i.route?.decision==='blocked');
 function syncDependencies(group, now) {
   for (const item of group.items) {
@@ -157,7 +166,7 @@ function advice(groups, locks = {}) {
   return { items, next };
 }
 
-export function createLedger(store, { strict = false } = {}) {
+export function createLedger(store, { strict = false, verifyBusiness } = {}) {
   if (!store || typeof store.get !== 'function' || typeof store.set !== 'function') throw new TypeError('store.get and store.set are required');
   return (threadId, input) => {
     const run = async () => {
@@ -253,6 +262,28 @@ export function createLedger(store, { strict = false } = {}) {
         if(reconciled){syncDependencies(group,now);await store.set(threadKey(threadId),state);}
         return {ok:true,reconciled};
       }
+      if (action === 'adopt') {
+        if (!strict || !group || typeof verifyBusiness !== 'function' || !nonempty(input.version) || !nonempty(input.revision) || Object.keys(input).some(k=>!['action','project','goal','version','revision','steps'].includes(k)) || !Array.isArray(input.steps) || !input.steps.length || input.steps.length > 500) return fail('invalid adoption request');
+        const p=group.plan;
+        if (!p || p.automatic!==true || p.closed!==false || p.version!==input.version || p.project!==project || p.goal!==goal || !Array.isArray(p.ids) || !Array.isArray(p.terminalIds) || p.terminalIds.length || p.ids.length!==group.items.length || group.items.some(i=>i.version!==input.version || !p.ids.includes(i.id))) return fail('automatic plan is not extendable');
+        const verified=await verifyBusiness(threadId,{project,goal,version:input.version});
+        const grant=verified?.grant;
+        if (!grant || grant.owner!==threadId || grant.project!==project || grant.goal!==goal || grant.version!==input.version || !nonempty(grant.origin) || !nonempty(grant.workspace) || !nonempty(grant.model) || grant.authorizedAt==null || verified.revision!==input.revision || !Array.isArray(verified.sourceIds) || !verified.sourceIds.every(businessId) || new Set(verified.sourceIds).size!==verified.sourceIds.length) return fail('business authorization unavailable');
+        const prior=[...group.items];
+        const ids=new Set(group.items.map(i=>i.id)); const pairs=new Set(group.items.filter(i=>i.businessId).map(i=>JSON.stringify([i.businessId,i.step])));
+        for (const s of input.steps) {
+          if (!s || Object.keys(s).some(k=>!['businessId','step','id','role','depends','next','writeScope','resource'].includes(k)) || !businessId(s.businessId) || ![s.id,s.step,s.role,s.next].every(shortRef) || !roles.has(s.role) || !verified.sourceIds.includes(s.businessId) || (verified.sourceIds.includes(s.id) || Object.hasOwn(verified.cardRevisions??{},s.id)) || ids.has(s.id) || pairs.has(JSON.stringify([s.businessId,s.step])) || !Array.isArray(s.depends) || new Set(s.depends).size!==s.depends.length || s.depends.some(d=>!ids.has(d)) || !['triage','design','implement','develop','test','qa','review','repair','evidence','docs','freeze'].includes(s.step) || (s.step==='triage' ? s.role!=='researcher' || s.depends.length!==0 || s.writeScope!==undefined || s.resource!==undefined : !Array.isArray(grant.allowedSteps) || !grant.allowedSteps.includes(s.step) || !(shortRef(s.writeScope) || Array.isArray(s.writeScope) && s.writeScope.length && s.writeScope.every(shortRef))) || (s.resource!==undefined && !shortRef(s.resource))) return fail('invalid business mapping');
+          if(!permittedStep(grant,s,prior))return fail('step outside authorized scope');
+          prior.push(s);ids.add(s.id); pairs.add(JSON.stringify([s.businessId,s.step]));
+        }
+        const now=new Date().toISOString();
+        for (const s of input.steps) {
+          group.items.push({id:s.id,businessId:s.businessId,step:s.step,revision:verified.revision,...(nonempty(verified.cardRevisions?.[s.businessId])?{cardRevision:verified.cardRevisions[s.businessId]}:{}),businessGrant:{origin:grant.origin,authorizedAt:grant.authorizedAt,workspace:grant.workspace,model:grant.model,...(!nonempty(verified.cardRevisions?.[s.businessId])?{sourceDigest:createHash('sha256').update(JSON.stringify(verified.sourceIds)).digest('hex')}: {})},role:s.role,stage:s.step,next:s.next,version:input.version,authorization:'verified business grant',origin:'formal',binding:null,writeScope:s.writeScope??null,depends:[...s.depends],resource:s.resource??null,status:'PENDING',attempt:null,instance:null,evidence:null,reason:null,checkAt:null,holdsResource:false,needsCheck:false,createdAt:now,readyAt:null,updatedAt:now,attempts:[]});
+          p.ids.push(s.id);
+        }
+        p.updatedAt=now; syncDependencies(group,now); await store.set(threadKey(threadId),state);
+        return {ok:true,plan:p,...receiptAdvice()};
+      }
       if (!nonempty(id)) return fail('id required');
       if (['add','enroll','seed'].includes(action)) {
         const enrolling = action !== 'add';
@@ -272,9 +303,11 @@ export function createLedger(store, { strict = false } = {}) {
         if (depends.includes(id) || depends.some(d => !group.items.some(x => x.id === d))) return fail('dependencies must be existing tasks');
         const now = new Date().toISOString();
         const item = { id, role: input.role, stage: input.stage, next: input.next, version: input.version, authorization: input.authorization ?? null, origin: action === 'enroll' && input.authorization === '仅跟踪当前会话已有操作，不新增授权' && ['任务执行','后台执行','接续核查'].includes(input.stage) ? 'auto' : 'formal', binding: input.binding ?? null, depends, resource: input.resource || null, status: 'PENDING', attempt: null, instance: null, evidence: null, reason: null, checkAt: null, holdsResource: false, needsCheck: false, createdAt: now, readyAt: null, updatedAt: now, attempts: [] };
+        if (action === 'seed') item.intakeSeed = true;
         group.threadId = threadId;
         if (enrolling) {
-          group.plan ??= { automatic: true, project, goal, version: input.version, ids: [], terminalIds: [], closed: false, updatedAt: now };
+          group.plan ??= { automatic: true, project, goal, version: input.version, ids: [], terminalIds: [], closed: false, updatedAt: now, ...(action === 'enroll' && verifyBusiness === undefined ? { standaloneEnrollment: [] } : {}) };
+          if (action === 'enroll' && verifyBusiness === undefined && Array.isArray(group.plan.standaloneEnrollment) && !group.items.some(x => x.businessId)) group.plan.standaloneEnrollment.push(id);
           group.plan.ids.push(id); group.plan.updatedAt = now;
         } else if (group.plan) { group.plan.closed = false; delete group.plan.automatic; }
         group.items.push(item);
@@ -330,6 +363,22 @@ export function createLedger(store, { strict = false } = {}) {
       }
       const item = group.items.find(x => x.id === id);
       if (!item) return fail('task not found');
+      if (strict && group.plan?.automatic === true && !item.businessId && item.origin === 'formal' && ['claim','dispatch'].includes(action)) {
+        const intake = item.id === 'intake' && item.role === 'project-manager' && item.intakeSeed === true;
+        const standalone = verifyBusiness === undefined && Array.isArray(group.plan.standaloneEnrollment) && group.plan.standaloneEnrollment.includes(item.id) && !group.items.some(x => x.businessId);
+        if (!intake && !standalone) return fail('business card requires a distinct mapped work id');
+      }
+      if (item.businessId && ['reassign','revise'].includes(action)) return fail('mapped task role cannot change');
+      if (item.businessId && ['claim','dispatch'].includes(action)) {
+        if (typeof verifyBusiness !== 'function') return fail('business authorization unavailable');
+        const verified=await verifyBusiness(threadId,{project,goal,version:item.version}); const grant=verified?.grant; const recorded=item.businessGrant;
+        if (!grant || !recorded || grant.owner!==threadId || grant.project!==project || grant.goal!==goal || grant.version!==item.version || grant.origin!==recorded.origin || grant.authorizedAt!==recorded.authorizedAt || grant.workspace!==recorded.workspace || grant.model!==recorded.model || !Array.isArray(verified.sourceIds) || !verified.sourceIds.includes(item.businessId) || (item.cardRevision ? verified.cardRevisions?.[item.businessId]!==item.cardRevision : verified.revision!==item.revision || (recorded.sourceDigest ? createHash('sha256').update(JSON.stringify(verified.sourceIds)).digest('hex')!==recorded.sourceDigest : JSON.stringify(verified.sourceIds)!==JSON.stringify(recorded.sourceIds))) || (item.step==='triage' ? item.role!=='researcher' : !Array.isArray(grant.allowedSteps) || !grant.allowedSteps.includes(item.step))) return fail('business authorization changed');
+        if(!permittedStep(grant,item,group.items))return fail('step outside authorized scope');
+        const normalize=p=>path.posix.normalize(p.replaceAll('\\','/')).replace(/\/$/,'').toLowerCase();
+        const paths=i=>[i.writeScope??i.binding?.root].flat().filter(nonempty).map(normalize);
+        const conflict=visibleGroups.filter(g=>g.project===project).some(g=>g.items.some(other=>other!==item && (other.holdsResource||other.needsCheck||['CLAIMED','DISPATCHED','RUNNING','UNKNOWN'].includes(other.status)) && ((item.resource && item.resource===other.resource) || paths(item).some(a=>paths(other).some(b=>a===b||a.startsWith(b+'/')||b.startsWith(a+'/')))))) || (item.resource && locks[lockKey(project,item.resource)] && (action==='claim' || locks[lockKey(project,item.resource)].attempt!==item.attempt));
+        if (conflict) return fail('business mapping conflicts with active work');
+      }
       const exact = () => nonempty(input.attempt) && input.attempt === item.attempt && input.version === item.version;
       const needs = fields => fields.every(f => nonempty(input[f]));
       const patch = () => { for (const f of ['next', 'reason', 'checkAt', 'evidence', ...(['start','reconcile'].includes(action)?['instance']:[])]) if (input[f] !== undefined) item[f] = input[f]; };
@@ -479,7 +528,7 @@ export function createLedger(store, { strict = false } = {}) {
         item.status='UNKNOWN';item.needsCheck=true;item.evidence=null;
       } else if (action === 'observe') {
         const record = item.attempts.find(x => x.attempt === item.attempt);
-        if (!(item.status === 'RUNNING' || (strict && item.status === 'WAITING')) || !exact() || !needs(['instance']) || input.instance !== item.instance || !record || record.version !== item.version || item.attemptInvalidated || !['succeeded', 'failed'].includes(input.reason) || (strict && !bound())) return fail('observation requires current running attempt, version, instance and reason');
+        if (!(item.status === 'RUNNING' || (strict && item.status === 'WAITING') || (strict && item.status === 'UNKNOWN' && item.reason === 'task_output_error' && input.trustedTaskOutput === true)) || !exact() || !needs(['instance']) || input.instance !== item.instance || !record || record.version !== item.version || item.attemptInvalidated || !['succeeded', 'failed'].includes(input.reason) || (strict && !bound())) return fail('observation requires current running attempt, version, instance and reason');
         // A resumed Alma agent retains taskId. Only the marked Task result carries an attempt.
         if (!input.boundReceipt && state.groups.some(g=>g.items.some(other=>
           (other.attempt!==item.attempt && other.instance===item.instance) ||

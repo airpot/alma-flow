@@ -1,9 +1,9 @@
 import {createHash} from 'node:crypto';
 import {readFile} from 'node:fs/promises';
 import {join} from 'node:path';
-import {createAutonomy} from './autonomy.mjs?v=3.2.0&r=nolimit3';
-import {verifiedIntake} from './continuity.mjs?v=3.2.0&r=state1';
-import {schedule as defaultSchedule} from './schedule.mjs?v=3.2.0&r=state1';
+import {createAutonomy} from './autonomy.mjs?v=3.4.0';
+import {verifiedIntake} from './continuity.mjs?v=3.4.0';
+import {schedule as defaultSchedule} from './schedule.mjs?v=3.4.0';
 
 const wait={action:'wait'},stop={action:'stop'};
 const marker='[Flow 自动接续]';
@@ -55,9 +55,17 @@ function existingMatch(policy,t,rows,g){
 function idle(r,id){const a=r?.activity;return r?.id===id&&r.busy===false&&r.state==='done'&&a?.generating===false&&a.goalRunning===false&&['sending','queuedSteers','pendingResumes','backgroundTasks','backgroundShells'].every(k=>a[k]===0)}
 function backgroundOnly(r,id){const a=r?.activity;return r?.id===id&&typeof r.busy==='boolean'&&['done','running'].includes(r.state)&&a?.generating===false&&a.goalRunning===false&&['sending','queuedSteers','pendingResumes'].every(k=>a[k]===0)&&['backgroundTasks','backgroundShells'].every(k=>Number.isSafeInteger(a[k])&&a[k]>=0)&&(a.backgroundTasks>0||a.backgroundShells>0)}
 function guidance(s,host={},decision={}){
- const ready=decision.ready?.length??0,check=decision.reviewQueue?.length??0;
- const head=marker+' 自动调度提醒（非新授权）。本人明确叫停/撤权/转目标→按语义调用 work action=stopContinuation；询问或催并行属原目标，直接行动。';
- return head+' Flow 就绪 '+ready+'、待核 '+check+'：用 ToolSearch 调 plugin--alma-flow--work 查 board.reviewQueue 与 jobs，核实回执登记 done/ackJob，缺后继登记后继或阻塞；独立项同轮并行，设计后派开发，再独立验收。';
+ const plan=decision.dispatchPlan, queue=decision.reviewQueue??[];
+ const ids=xs=>xs.filter(x=>typeof x==='string'&&/^[a-zA-Z0-9._-]{1,128}$/.test(x)).slice(0,6).join(',');
+ const receipt=queue.filter(x=>x.reason!=='business_review');
+ const review=queue.length-receipt.length;
+ const parts=[marker+' 仅原授权。查 board.reviewQueue 与 jobs，核对原件后 ackJob。'];
+ if(receipt.length)parts.push('待核 '+receipt.length+' '+ids(receipt.map(x=>x.bashId||x.id))+'。失联不重跑。');
+ if(review)parts.push('索引待核 '+review+' 项，先只读核对主线、依赖与认领。');
+ if(plan?.unfulfilled?.length)parts.push('eligible='+plan.eligible.length+'，缺派 '+plan.unfulfilled.length+' '+ids(plan.unfulfilled.map(x=>x.id))+'。');
+ if(decision.ready?.length)parts.push('就绪 '+decision.ready.length+' 项。');
+ parts.push('主控先认领映射项，再将互不依赖的 triage 同轮并行派 researcher；核对原件和实例，禁止重放。');
+ return parts.join('');
 }
 export function createHandoff({store,control,storagePath,policy,api=local,now=()=>Date.now(),interval=4000,onReview,schedule=defaultSchedule}){
  let disposed=false,busy=false,timer;const reviewed=new Map();
@@ -74,7 +82,7 @@ export function createHandoff({store,control,storagePath,policy,api=local,now=()
   let s=await control.inspect(owner,{project:g.project,goal:g.goal});
   if(g.pool&&s?.plans?.some(p=>scope(p,g)&&p.closed))return wait;
   const plans=s?.plans?.filter(p=>p.project===g.project&&p.goal===g.goal&&!p.closed)??[],plan=plans[0];
-  if(!s?.ok||plans.length!==1||!s.items?.length||s.items.some(i=>i.status==='PAUSED'))return stop;
+  if(!s?.ok||plans.length!==1||s.items.some(i=>i.status==='PAUSED'))return stop;
   // The main turn registers children, updates the plan, then verifies intake in separate transactions.
   // Do not consume or revoke a grant on a transient mismatch. Never send or accept evidence here.
   const aligned=state=>state.items.every(i=>scope(i,plan)||verifiedIntake(plan,i))&&
@@ -90,25 +98,25 @@ export function createHandoff({store,control,storagePath,policy,api=local,now=()
   if(typeof onReview==='function'&&reviewed.get(owner)!==reviewKey){
    await onReview(owner,t,run,{...active});reviewed.set(owner,reviewKey);
    s=await control.inspect(owner,{project:g.project,goal:g.goal});
-   if(!s?.ok||!s.items?.length||s.items.some(i=>i.status==='PAUSED'))return stop;
+   if(!s?.ok||s.items.some(i=>i.status==='PAUSED'))return stop;
    if(!s.plans.some(p=>!p.closed&&scope(p,plan))||!aligned(s))return editingIntake(s)?wait:stop;
   }
   const previous=(await store.get('review:'+owner,{}))[JSON.stringify([g.project,g.goal])];
-  const decision=await schedule(s,{now:now(),run,grant:{...g},previous});
+  const decision=await schedule(s,{now:now(),run,grant:{...g,owner},previous});
   if(decision?.action==='stop')return stop;
   if(decision?.action!=='send'||typeof decision.progress!=='string'||!decision.progress||typeof decision.reason!=='string'||!decision.reason)return wait;
   const background=typeof schedule==='function'&&backgroundOnly(run,owner);
   if(!idle(run,owner)&&!background||t.isGenerating)return wait;
   if(!last||last.message.role!=='assistant'||last.metadata?.turnEndReason!=='stop')return wait;
-  if(/需要(?:你|您|用户|本人)(?:先|提供|确认|决定|授权|选择)|请(?:你|您)?(?:确认预算|授权|提供凭据|选择方案)|等待(?:本人|你|用户)(?:决定|确认|授权)|缺少(?:授权|权限|凭据)|(?:permission|approval) required/i.test(msg(last).slice(-800)))return stop;
+  if(plan.requiresApproval===true||run?.activity?.awaitingApproval===true)return wait;
   const ended=Date.parse(last.updatedAt||last.createdAt);if(!Number.isFinite(ended)||now()-ended<8000)return wait;
   const candidates=s.items.filter(i=>!['DONE','CANCELLED','BLOCKED','PAUSED','UNKNOWN'].includes(i.status)&&!i.needsCheck);
   if(s.items.some(i=>i.status==='PAUSED'))return stop;
   const actionable=s.transitions?.some(r=>r.kind==='required'||r.kind==='due'||r.kind==='blocked'&&Date.parse(r.checkAt)<=now())||s.next.some(n=>candidates.some(i=>i.id===n.id)&&['check','ready'].includes(n.kind))||
-    candidates.some(i=>i.observed||i.status==='CLAIMED'||i.status==='DISPATCHED'||i.status==='RUNNING')||s.jobs?.some(j=>j.status!=='running');
+    candidates.some(i=>i.observed||i.status==='CLAIMED'||i.status==='DISPATCHED'||i.status==='RUNNING')||s.jobs?.some(j=>j.status!=='running')||decision.dispatchPlan?.unfulfilled?.length>0||decision.reviewQueue?.length>0||decision.reason==='continuation_gap';
   if(!actionable&&!s.items.every(i=>i.status==='DONE'))return candidates.length?wait:stop;
   const runs=await api('subagents');if(!Array.isArray(runs?.subagents)||!background&&runs.subagents.some(x=>x.parentThreadId===owner&&['created','resumed','running'].includes(x.state)))return wait;
-  const progress=createHash('sha256').update(JSON.stringify([s.items.map(i=>[i.id,i.status,i.attempt,i.instance,i.observed?.reason]),s.jobs?.map(j=>[j.id,j.bashId,j.status]),s.requirements?.map(x=>[x.id,x.status]),s.next.map(n=>[n.id,n.kind]),decision?.progress])).digest('hex');
+  const progress=decision.progress;
   if(g.progress===progress)return wait;
   return {action:'send',turn:last.id,progress};
  }
@@ -128,8 +136,8 @@ export function createHandoff({store,control,storagePath,policy,api=local,now=()
    if(fresh.action!=='send'||fresh.turn!==snapshot.turn||fresh.progress!==snapshot.progress)return {status:'NOT_SENT',reason:'decision_changed'};
    const grant=await engine.status(owner);if(!grant||grant.reason||grant.pending!==snapshot.turn)return {status:'NOT_SENT',reason:'grant_changed'};
    check=await api(pathFor(owner)+'/run-status');
-   decision=await schedule(s,{now:now(),run:check,grant});
-   if(decision?.action!=='send'||!((snapshot.steer===true)||idle(check,owner)||backgroundOnly(check,owner))||disposed)return {status:'NOT_SENT',reason:'host_busy'};
+   decision=await schedule(s,{now:now(),run:check,grant:{...grant,owner}});
+   if(decision?.action!=='send'||decision.progress!==snapshot.progress||check?.activity?.awaitingApproval===true||!((snapshot.steer===true)||idle(check,owner)||backgroundOnly(check,owner))||disposed)return {status:'NOT_SENT',reason:'host_busy'};
    let subs;try{subs=await api('subagents')}catch{}
    hosts={running:(subs?.subagents??[]).filter(x=>x?.parentThreadId===owner&&x.state==='running').length,background:Number(check?.activity?.backgroundTasks??0)+Number(check?.activity?.backgroundShells??0)};
   } catch { return {status:'NOT_SENT',reason:'preflight_unavailable'}; }
@@ -254,6 +262,21 @@ export function createHandoff({store,control,storagePath,policy,api=local,now=()
    await engine.tick();
   }finally{busy=false}
  }
+ async function trigger(owner){
+  if(typeof owner!=='string'||!owner.trim()||owner==='cli')return {ok:false,status:'blocked',reason:'main_thread_context_required'};
+  if(disposed)return {ok:false,status:'blocked',reason:'disposed'};
+  const before=await engine.status(owner);
+  if(!before)return {ok:false,status:'blocked',reason:'not_authorized'};
+  if(before.reason)return {ok:false,status:'blocked',reason:before.reason};
+  const result=await engine.tick(owner);
+  if(!result.ok)return {ok:false,status:'error',reason:result.error};
+  const after=await engine.status(owner);
+  if(!after)return {ok:false,status:'error',reason:'status_unavailable'};
+  if(after.reason)return {ok:false,status:'blocked',reason:after.reason};
+  if(after.pending)return {ok:true,status:'pending',reason:'delivery_unconfirmed'};
+  if(after.used>before.used)return {ok:true,status:'sent',reason:'accepted'};
+  return {ok:true,status:'waiting',reason:'no_new_action'};
+ }
  if(interval>0){timer=setInterval(()=>{void tick().catch(()=>{})},interval);timer.unref?.()}
- return {tick,message,onUser,recover,status:engine.status,revoke:engine.revoke,dispose(){disposed=true;clearInterval(timer);engine.dispose()}};
+ return {tick,trigger,message,onUser,recover,status:engine.status,revoke:engine.revoke,dispose(){disposed=true;clearInterval(timer);engine.dispose()}};
 }
