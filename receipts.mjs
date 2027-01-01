@@ -90,7 +90,9 @@ export async function reconcileReceipts({ owner, thread, runs = [], ledger, jobs
     if (!Number.isFinite(start) || !Number.isFinite(end) || start > end || end > time(now)) continue;
     const matches = items.filter(item => (version === undefined || item.version === version) && item.instance === run.id && !item.attemptInvalidated && (['RUNNING', 'WAITING'].includes(item.status) || item.status === 'UNKNOWN' && item.reason === 'task_output_error') && !item.observed && item.attempts?.some(a => a.attempt === item.attempt && a.version === item.version && a.instance === run.id && a.trustedBinding === true && Number.isFinite(time(a.dispatchedAt)) && Number.isFinite(time(a.startedAt)) && time(a.dispatchedAt) <= start && start <= time(a.startedAt) && time(a.startedAt) <= end));
     const bindings = items.flatMap(item => (item.attempts || []).filter(a => a.instance === run.id));
-    if (matches.length !== 1 || bindings.length !== 1 || runs.filter(r => r?.id === run.id).length !== 1) { result.unmatched++; continue; }
+    const marker = run.flowAttempt ?? run.attempt;
+    const markedBindings = typeof marker === 'string' ? bindings.filter(a => a.attempt === marker && a.trustedBinding === true) : [];
+    if (matches.length !== 1 || (bindings.length !== 1 && (markedBindings.length !== 1 || marker !== matches[0].attempt)) || runs.filter(r => r?.id === run.id).length !== 1) { result.unmatched++; continue; }
     const item = matches[0];
     if (!receiptIdentityMatches(run, item, owner, true)) { result.unmatched++; continue; }
     if (dryRun) { result.observed++; continue; }

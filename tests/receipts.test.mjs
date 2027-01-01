@@ -110,3 +110,19 @@ test('带耗时 agent 和多行输出的混合通知可识别首个 shell', asyn
   const text = `<system-reminder>A background task you started has finished while you were idle:\n  • [agent] "work" (id: ${crypto.randomUUID()}) ✅ succeeded (6m31s); read full output with TaskOutput — last output: text\n  • [shell] "first\nsecond" (id: ${shell}) ✅ succeeded; read full output with BashOutput — last output: line one\nline two\nRetrieve output</system-reminder>`;
   assert.equal((await reconcileReceipts({ owner: 'owner', thread: thread(text), ledger: f.ledger, jobs: f.jobs, now, dryRun: true })).notices, 1);
 });
+
+test('同号跨尝试只接受带当次标记的终态', async () => {
+  const f=setup(), calls=[];
+  const old=randomUUID();
+  const child={...item,id:'child',role:'developer',instance:'child-run',attempts:[
+    {...item.attempts[0],attempt:old,instance:'child-run',dispatchedAt:new Date(now-20000).toISOString(),startedAt:new Date(now-19000).toISOString()},
+    {...item.attempts[0],instance:'child-run',dispatchedAt:new Date(now-9000).toISOString(),startedAt:new Date(now-4000).toISOString()}
+  ]};
+  const ledger=async (owner,input)=>input.action==='status'?{ok:true,items:[child]}:(calls.push(input),{ok:true});
+  const run={id:'child-run',parentThreadId:'owner',state:'completed',startedAt:new Date(now-5000).toISOString(),updatedAt:new Date(now-1000).toISOString()};
+  const args={owner:'owner',thread:thread(notice),ledger,jobs:f.jobs,now};
+  assert.equal((await reconcileReceipts({...args,runs:[run]})).observed,0);
+  assert.equal((await reconcileReceipts({...args,runs:[{...run,flowAttempt:old}]})).observed,0);
+  assert.equal((await reconcileReceipts({...args,runs:[{...run,flowAttempt:attempt}]})).observed,1);
+  assert.equal(calls[0].attempt,attempt);
+});

@@ -74,7 +74,7 @@ export function qualifyBusinessSnapshot(snapshot, state) {
   });
   const conflicts=(a,b)=> a!==b && ((a.resource && a.resource===b.resource) ||
     paths(a).some(x=>paths(b).some(y=>x===y||x.startsWith(y+'/')||y.startsWith(x+'/'))));
-  const ready = [];
+  const candidates = [];
   const reviewIds = [];
   const unknownIds = [];
   for (const card of snapshot.tasks) {
@@ -98,13 +98,39 @@ export function qualifyBusinessSnapshot(snapshot, state) {
       const conflict = item.resource && state.items.some(other => other !== item && other.project === item.project && other.resource === item.resource && other.holdsResource);
       if (item.status === 'READY' && safeText(item.authorization) && (item.step==='triage' && item.role==='researcher' || hasScope(item)) && !item.needsCheck && !item.holdsResource &&
           !item.attemptInvalidated && !job && !conflict && !held.some(other=>conflicts(item,other)) && next.length === 1 && next[0].kind === 'ready' && dependenciesDone(item)) {
-        held.push(item);
-        ready.push({ id: item.id, ...(item.businessId ? {businessId:item.businessId, step:item.step, revision:item.revision} : {}), project: snapshot.project, goal: snapshot.goal, version: snapshot.version });
+        candidates.push(item);
       }
     }
   }
   if (!planValid) return { ...base, complete: false, reason: 'qualification_unavailable', reviewIds, unknownIds };
-  const result = { ...base, qualified:true, ready, total: ready.length, reviewIds, unknownIds };
+  // Resolve each connected conflict group independently; small groups can be
+  // searched exactly, while large groups use a deterministic maximal choice.
+  const compare = (a,b) => String(a.readyAt ?? '').localeCompare(String(b.readyAt ?? '')) || a.id.localeCompare(b.id);
+  candidates.sort(compare);
+  const remaining = new Set(candidates), selected = [];
+  while (remaining.size) {
+    const group = [remaining.values().next().value]; remaining.delete(group[0]);
+    for (let i=0; i<group.length; i++) for (const item of remaining) if (conflicts(group[i],item)) { group.push(item); remaining.delete(item); }
+    group.sort(compare);
+    let chosen = [];
+    if (group.length <= 18) {
+      const search = (index, current) => {
+        if (current.length + group.length - index < chosen.length) return;
+        if (index === group.length) { if (current.length > chosen.length) chosen = [...current]; return; }
+        if (current.every(item => !conflicts(item,group[index]))) { current.push(group[index]); search(index+1,current); current.pop(); }
+        search(index+1,current);
+      };
+      search(0, []);
+    } else {
+      for (const item of [...group].sort((a,b) => group.filter(x=>conflicts(a,x)).length - group.filter(x=>conflicts(b,x)).length || compare(a,b)))
+        if (chosen.every(x=>!conflicts(item,x))) chosen.push(item);
+    }
+    selected.push(...chosen);
+  }
+  selected.sort(compare);
+  const ready = selected.map(item => ({ id: item.id, ...(item.businessId ? {businessId:item.businessId, step:item.step, revision:item.revision} : {}), project: snapshot.project, goal: snapshot.goal, version: snapshot.version }));
+  const blocked = [...snapshot.blocked, ...candidates.filter(item=>!selected.includes(item)).map(item=>({id:item.id, reason:'same_round_conflict', conflicts:selected.filter(other=>conflicts(item,other)).map(other=>other.id), recheck:'selection_or_resource_changes'}))];
+  const result = { ...base, qualified:true, ready, total: ready.length, reviewIds, unknownIds, blocked };
   qualifiedSnapshots.set(result, JSON.stringify(result));
   return result;
 }
@@ -120,7 +146,11 @@ export async function readBusinessSnapshot({ scope, root, host, readFile, now, p
     if (typeof first !== 'string') return unavailable();
     const index = JSON.parse(first);
     if (index.schema !== 'agent-task-board-shards-v1' || index.board_schema !== 'agent-task-board-v1' || index.meta?.project_name !== projectName || !Array.isArray(index.shards)) return unavailable();
+    if (index.shards.some(shard => !shard || !['active', 'retired'].includes(shard.status))) return unavailable();
     const active = index.shards.filter(shard => shard?.status === 'active');
+    // The source has no board-wide generation or read transaction. Multiple
+    // mutable shards cannot establish a coherent snapshot by content rereads.
+    if (active.length > 1) return unavailable();
     const owners = new Set();
     const items = [];
     const ids = new Set();
