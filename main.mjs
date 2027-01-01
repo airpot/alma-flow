@@ -1,22 +1,22 @@
-import {createBusinessVerifier} from './business-auth.mjs?v=3.4.0';
+import {createBusinessVerifier} from './business-auth.mjs?v=3.5.0';
 import { mkdir, open, readFile, rename, rm, rmdir } from 'node:fs/promises';
 import { setTimeout as delay } from 'node:timers/promises';
 import { join } from 'node:path';
 import { createHash, randomUUID } from 'node:crypto';
-import { mountSetup } from './setup/wizard.mjs?v=3.4.0';
-import {createReview} from './review.mjs?v=3.4.0';
-import {schedule} from './schedule.mjs?v=3.4.0';
-import {isAuto} from './transitions.mjs?v=3.4.0';
-import {createHandoff} from './handoff.mjs?v=3.4.0';
-import {createEntry} from './entry.mjs?v=3.4.0';
-import {supervisor} from './supervisor.mjs?v=3.4.0';
-import { createLedger } from './ledger.mjs?v=3.4.0';
-import { routeContext, summarizeEvidence } from './context.mjs?v=3.4.0';
-import { recoverOutput } from './relay.mjs?v=3.4.0';
-import { createReminder } from './reminder.mjs?v=3.4.0';
-import { makeDesktop, panelFields, panelActions } from './desktop.mjs?v=3.4.0';
+import { mountSetup } from './setup/wizard.mjs?v=3.5.0';
+import {createReview} from './review.mjs?v=3.5.0';
+import {schedule} from './schedule.mjs?v=3.5.0';
+import {isAuto} from './transitions.mjs?v=3.5.0';
+import {createHandoff} from './handoff.mjs?v=3.5.0';
+import {createEntry} from './entry.mjs?v=3.5.0';
+import {supervisor} from './supervisor.mjs?v=3.5.0';
+import { createLedger } from './ledger.mjs?v=3.5.0';
+import { routeContext, summarizeEvidence } from './context.mjs?v=3.5.0';
+import { recoverOutput } from './relay.mjs?v=3.5.0';
+import { createReminder } from './reminder.mjs?v=3.5.0';
+import { makeDesktop, panelFields, panelActions } from './desktop.mjs?v=3.5.0';
 
-const marker = '[Alma flow v3.4]';
+const marker = '[Alma flow v3.5]';
 const toolName = 'plugin--alma-flow--work';
 const rules = `${marker} 仅限软件开发。遵守用户授权、项目规则和角色分工。讨论、审阅、文档、原型止于所求，小修从简。接手先查原主控、工作树及在途，不抢占。持续开发先 ToolSearch 找 ${toolName}，查 board，按 board 处理；无未完成事项即可收尾。多步查 status，复用原计划和 intake，遇 intake_required 先统筹，不绕过。仅语义明确停止、暂停接续、撤权或转无关新目标才 stopContinuation，进度询问或催促后继续。
 新功能、跨文件、架构或多角色先由 project-manager 盘点。G1 product-manager 写版本化 PRD，分清事实、假设、范围与依据。G2 product-designer、qa-delivery 独立审查可行性和验收，退回原作者复核，按需并行原型与技术设计，设计方定稿。授权内关键决定交 product-leader。G3 按范围核实授权、需求设计、样例、风险、分支、工作树、基线和写域后派 developer。
@@ -103,7 +103,12 @@ function compactRow(item,fields){
 // Project only the model-facing copy. The scheduler and panel keep full state.
 function compactBoard(result){
   result.rows=result.rows.map(row=>compactRow(row,boardFields));
-  result.plans=result.plans.map(p=>({...pick(p,['project','goal','version','closed','automatic','requiresApproval']),count:p.ids?.length??0,terminalCount:p.terminalIds?.length??0}));
+  result.plans=result.plans.map(p=>{
+    const count=p.ids?.length??0,terminalCount=p.terminalIds?.length??0;
+    return {...pick(p,['project','goal','version','closed','automatic','requiresApproval']),
+      ...(p.terminalAuthorization?{terminalAuthorization:p.terminalAuthorization}:{}),
+      count,terminalCount,omitted:{ids:count,terminalIds:terminalCount}};
+  });
   const history=result.transitions;
   const key=r=>JSON.stringify([r.project,r.goal,r.version,r.id,r.attempt]);
   const queued=new Set(result.reviewQueue.filter(x=>x.reason==='route_required').map(key));
@@ -132,9 +137,14 @@ function pendingHints(board,args){
   return {readyIds,checkIds,...(otherPending.ready||otherPending.check?{otherPending}:{})};
 }
 
+function writeHints(result,args){
+  const readyIds=(result.next??[]).filter(n=>n.kind==='ready'&&n.project===args.project&&n.goal===args.goal).map(n=>n.id);
+  return {readyIds,...(result.otherPending?{otherPending:result.otherPending}:{})};
+}
+
 function concise(result, args) {
   if(!result.ok) return result;
-  if(args.action!=='status') return {ok:true,item:{project:args.project,goal:args.goal,...pick(result.item,['id','role','stage','status','version','attempt','instance','next','reason','checkAt','needsCheck'])},readyIds:(result.next??[]).filter(n=>n.kind==='ready').map(n=>n.id),...(result.duplicate?{duplicate:true}:{})};
+  if(args.action!=='status') return {ok:true,item:{project:args.project,goal:args.goal,...pick(result.item,['id','role','stage','status','version','attempt','instance','next','reason','checkAt','needsCheck'])},...writeHints(result,args),...(result.duplicate?{duplicate:true}:{})};
   const scoped = x=> !args.id || x.id===args.id;
   const next=result.next.filter(scoped);
   const rows=result.items.filter(scoped);
@@ -290,7 +300,7 @@ export async function activate(context) {
     else if(running&&!result.relay.scoped)result.relay.waitMs=Math.min(10000,Math.max(0,result.relay.checkAt?Date.parse(result.relay.checkAt)-Date.now():10000));
     const current=await handoff.status(owner);
     const grant=current&&(!scope.project||scope.project===current.project&&scope.goal===current.goal)?current:null;
-    const autonomy=grant?{used:grant.used,limit:grant.limit,expiresAt:grant.expiresAt,reason:grant.reason,pending:!!grant.pending}:null;
+    const autonomy=grant?{used:grant.used,limit:grant.limit,expiresAt:grant.expiresAt,reason:grant.reason,pending:!!grant.pending,...(grant.stoppedReview?{stoppedReview:grant.stoppedReview}:{})}:null;
     const dispatch=schedule(state,{grant:grant?{...current,owner}:null});
     const preview=await review.project(owner,state,grant,scope);
     preview.ready=preview.ready.filter(r=>{const item=state.items.find(i=>i.id===r.id&&i.project===r.project&&i.goal===r.goal);return !item?.businessId||state.businessSnapshot?.ready?.some(x=>x.id===r.id&&x.project===r.project&&x.goal===r.goal&&x.version===r.version)});
@@ -471,7 +481,7 @@ export async function activate(context) {
       let result=guard?.startResult??await (args.action==='add'?entry.explicit(owner,args):ledger(owner,args));
       if(!result.ok)return withIssue(owner,result);
       if(args.action==='cancel')await handoff.revoke(owner);
-      if(args.action==='plan'||args.action==='close')return {ok:true,plan:pick(result.plan,['project','goal','version','closed']),readyIds:(result.next??[]).filter(n=>n.kind==='ready').map(n=>n.id)};
+      if(args.action==='plan'||args.action==='close')return {ok:true,plan:pick(result.plan,['project','goal','version','closed']),...writeHints(result,args)};
       if(args.action==='requirement'||args.action==='signoff')return result;
       if(result.ok)desktop.after(owner,args);
       if(result.ok && args.action==='start'){
@@ -482,7 +492,7 @@ export async function activate(context) {
       const receipt=concise(result,args);
       if(['done','reconcile','cancel','wait','block','reassign','route','routeDesign','phase','ackJob'].includes(args.action)){
         const next=await inspect(owner);
-        if(next.ok)Object.assign(receipt,pendingHints(next,args));
+        if(next.ok){delete receipt.otherPending;Object.assign(receipt,pendingHints(next,args));}
         else receipt.refreshRequired=true;
       }
       return receipt;
@@ -526,7 +536,7 @@ export async function activate(context) {
       description:'主控台账。变更带 project/goal/id/version。board 查就绪与待核，status 查状态，detail=full 查历史/权限/写域。otherPending 表示其他目标有待办，查全局 board。add(role,stage,next,authorization)，claim 返回 attempt，start(instance)，done(attempt,evidence)先核后继。plan(ids,terminalIds,authorization)，close(evidence)。route(attempt,decision,evidence,authorization)用 link+sourceId、blocked+role/reason/next/checkAt 或 terminal+reason（设计限 scope=design-only）。wait(reason,next,checkAt)，block/unknown(reason,next)，reconcile 另带 evidence。reassign(role,reason,authorization)已认领带 attempt。stages(ids,authorization)，phase(stage,bashId,attempt,evidence)，ackJob(project,goal,version,id,attempt,evidence)有 bashId 必填。requirement(title,criteria,depends,authorization)改版带 previousVersion，signoff(qaId,attempt,evidence,authorization)。portfolio(project,goal,op)的 define 用 uid/module/title/revision/checks/authorization，scope 用 ids/label/evidence，deliver 要凭据。preview 只读，import/offer/accept 须本人确认。禁止密钥和正文。',
       parameters,execute
     }),
-    context.commands.register('health',()=>({version:'3.4.0',...count})),
+    context.commands.register('health',()=>({version:'3.5.0',...count})),
     context.commands.register('trigger',()=>({ok:false,status:'blocked',reason:'main_thread_context_required',message:'需要主线程上下文'}))
   ];
   subscriptions.push(mountSetup(context));

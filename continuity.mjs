@@ -1,4 +1,4 @@
-import {isAuto} from './transitions.mjs?v=3.4.0';
+import {isAuto} from './transitions.mjs?v=3.5.0';
 // Pure projection of a complete, thread-visible ledger status. Times are milliseconds.
 const safe = value => typeof value === 'string' && value.length > 0 && value.length <= 256 &&
   /^[\p{L}\p{N} _.:：/@#，。、（）()-]+$/u.test(value) && !/(?:secret|pass\x77ord|token|bearer|api[_-]?key)/i.test(value) ? value : null;

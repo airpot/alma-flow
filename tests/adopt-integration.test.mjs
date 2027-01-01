@@ -7,7 +7,7 @@ import {createLedger} from '../ledger.mjs';
 import {supervisor} from '../supervisor.mjs';
 import {createReview} from '../review.mjs';
 import {schedule} from '../schedule.mjs';
-import {createBusinessVerifier} from '../business-auth.mjs?v=3.4.0';
+import {createBusinessVerifier} from '../business-auth.mjs?v=3.5.0';
 
 // Exercise the actual reader, supervisor, review event, strict store and dispatch path.
 // Replace only the host transport. A new plan must never alias a real thread.

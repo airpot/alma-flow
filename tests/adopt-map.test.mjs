@@ -1,8 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createLedger} from '../ledger.mjs';
-import {readBusinessSnapshot, qualifyBusinessSnapshot} from '../business-tasks.mjs?v=3.4.0';
-import * as business from '../business-tasks.mjs?v=3.4.0';
+import {readBusinessSnapshot, qualifyBusinessSnapshot} from '../business-tasks.mjs?v=3.5.0';
+import * as business from '../business-tasks.mjs?v=3.5.0';
 
 const scope={project:'p',goal:'g',version:'auto1'};
 const step=(id,businessId)=>({id,businessId,step:'triage',role:'researcher',depends:[],next:'inspect'});

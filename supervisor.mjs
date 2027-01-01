@@ -1,8 +1,8 @@
-import {createBusinessVerifier,successors} from './business-auth.mjs?v=3.4.0';
-import {assessContinuity} from './continuity.mjs?v=3.4.0';
-import {createJobs} from './jobs.mjs?v=3.4.0';
-import {openWorkspaceReader,readWorkspaceBoard} from './workspace-reader.mjs?v=3.4.0';
-import {qualifyBusinessSnapshot} from './business-tasks.mjs?v=3.4.0';
+import {createBusinessVerifier,successors} from './business-auth.mjs?v=3.5.0';
+import {assessContinuity} from './continuity.mjs?v=3.5.0';
+import {createJobs} from './jobs.mjs?v=3.5.0';
+import {openWorkspaceReader,readWorkspaceBoard} from './workspace-reader.mjs?v=3.5.0';
+import {qualifyBusinessSnapshot} from './business-tasks.mjs?v=3.5.0';
 
 const text=x=>typeof x==='string'&&x.trim().length>0;
 const fail=error=>({ok:false,error});

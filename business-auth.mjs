@@ -1,4 +1,4 @@
-import {readWorkspaceBoard} from './workspace-reader.mjs?v=3.4.0';
+import {readWorkspaceBoard} from './workspace-reader.mjs?v=3.5.0';
 import {readFile} from 'node:fs/promises';
 import {createHash} from 'node:crypto';
 import {join,posix} from 'node:path';

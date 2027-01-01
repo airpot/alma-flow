@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {readBusinessSnapshot, qualifyBusinessSnapshot} from '../business-tasks.mjs?v=3.4.0';
-import {planTriage} from '../triage.mjs?v=3.4.0';
+import {readBusinessSnapshot, qualifyBusinessSnapshot} from '../business-tasks.mjs?v=3.5.0';
+import {planTriage} from '../triage.mjs?v=3.5.0';
 
 const scope = {project:'p', goal:'g', version:'v'};
 async function snapshot(items) {

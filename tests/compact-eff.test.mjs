@@ -125,3 +125,27 @@ test('route backlog keeps all actionable identities once and scopes write hints'
   assert.deepEqual(receipt.checkIds,[]);assert.equal(receipt.otherPending.check,129);
   assert.equal((await call('board',all)).reviewQueue.length,129);
 });
+
+
+test('compact plan retains terminal authorization and discloses omitted members',async t=>{
+  const {call}=await setup(t);
+  assert((await call('add',{id:'one',role:'main',stage:'review',next:'verify',authorization:'fixture'})).ok);
+  const authorization='local test only, no release';
+  assert((await call('plan',{ids:['one'],terminalIds:['one'],authorization})).ok);
+  const {plans:[brief]}=await call('board');
+  assert.equal(brief.terminalAuthorization,authorization);
+  assert.deepEqual(brief.omitted,{ids:1,terminalIds:1});
+});
+
+test('claim and plan keep ready IDs local and signal other goals, including reused IDs',async t=>{
+  const {call}=await setup(t);
+  const add=extra=>call('add',{id:'same',role:'main',stage:'review',next:'verify',authorization:'fixture',...extra});
+  for(const target of [{goal:'elsewhere'},{project:'second'},{},{id:'mine'}])assert((await add(target)).ok);
+  const p=await call('plan',{ids:['same','mine'],terminalIds:['mine'],authorization:'fixture'});
+  assert.deepEqual(p.readyIds.sort(),['mine','same']);
+  assert.equal(p.otherPending.ready,2);
+  const claimed=await call('claim',{id:'mine'});
+  assert.deepEqual(claimed.readyIds,['same']);
+  assert.equal(claimed.otherPending.ready,2);
+  assert(!JSON.stringify(claimed).includes('elsewhere'));
+});

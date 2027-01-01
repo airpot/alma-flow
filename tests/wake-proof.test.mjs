@@ -60,3 +60,21 @@ test('a trusted existing task binding cannot be recovered as unstarted',async()=
  Object.assign(f.item,{instance:'worker',attempt:'a1',attempts:[{attempt:'a1',instance:'worker',version:'auto1',trustedBinding:true}]});
  await h.tick();assert.equal(f.sent.length,1);h.dispose();
 });
+
+
+test('a linked read-only board turn recovers once; writes, cancellation and ambiguous activity stay silent',async()=>{
+ for(const mode of ['board','status','error','cancelled','claim','unknown','mixed','intervening']){
+  const f=fixture(),first=createHandoff(f.options);await first.message({threadId:f.owner,content:f.request});await first.tick();first.dispose();
+  f.append(f.message('auto','user',f.sent[0].text,{automated:true,requestId:'r1'}));
+  if(mode==='intervening')f.append(f.message('human','user','暂停',{source:'app'}));
+  const a=f.message('answer','assistant','read',{turnEndReason:['error','cancelled'].includes(mode)?mode:'stop'});
+  if(mode!=='error')a.message.parts.push({type:'tool-call',toolName:'plugin--alma-flow--work',args:{action:['status','claim','unknown'].includes(mode)?mode:'board'}});
+  if(mode==='mixed')a.message.parts.push({type:'tool-call',toolName:'Task',args:{}});
+  f.append(a);
+  if(mode==='error'){
+   const b={...f.item,id:'other'};f.state.items.push(b);f.state.next.push({...b,kind:'ready'});f.state.plans[0].ids.push(b.id);
+  }
+  for(let i=0;i<3;i++){const h=createHandoff(f.options);await h.tick();h.dispose()}
+  assert.equal(f.sent.length,['board','status','error'].includes(mode)?2:1,mode);
+ }
+});

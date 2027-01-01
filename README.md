@@ -1,6 +1,6 @@
 # Alma Flow
 
-面向 Alma Desktop 的多智能体研发插件。用同一个入口配置团队，跟进需求验收、待决事项和交付记录。插件 ID 沿用 `alma-flow`，本地候选版 `3.1.0`，面向 Alma `0.4.3177` 及以上版本。
+面向 Alma Desktop 的多智能体研发插件。用同一个入口配置团队，跟进需求验收、待决事项和交付记录。插件 ID 沿用 `alma-flow`，本地候选版 `3.5.0` 尚未发布，面向 Alma `0.4.3177` 及以上版本。GitHub 默认分支或发行版的实际版本以远端及安装结果为准。
 
 ## 任务接续与回收
 
@@ -55,7 +55,7 @@ $plugins = Invoke-RestMethod -Method Get -Uri $base -ErrorAction Stop
 if ($plugins.id -contains 'alma-flow') { throw '本机已有同 ID 插件，请按更新说明处理。' }
 $body = @{ sourcePath = $source } | ConvertTo-Json
 $p = Invoke-RestMethod -Method Post -Uri $base -ContentType 'application/json' -Body $body -ErrorAction Stop
-if ($p.id -ne 'alma-flow' -or $p.version -ne '3.1.0') { throw '已存在其他版本或安装结果不符，请检查插件管理页。' }
+if ($p.id -ne 'alma-flow') { throw '安装结果不符，请检查插件管理页。' }
 $enabled = Invoke-RestMethod -Method Post -Uri "$base/alma-flow/enable" -ErrorAction Stop
 if ($enabled.status -ne 'enabled' -or $enabled.error) { throw '请在插件管理页核实启用结果和权限。' }
 $enabled | Select-Object id,version,status
@@ -67,7 +67,7 @@ $enabled | Select-Object id,version,status
 curl -fsS -X POST http://127.0.0.1:23001/api/plugins -H 'Content-Type: application/json' -d '{"sourcePath":"https://github.com/airpot/alma-flow"}'
 ```
 
-在设置里确认 ID 和版本后启用。非默认端口请换成当地 Alma 的实际端口。不要把本机管理接口暴露给外网。以上接口依据 Windows 版 0.4.3177 核对，其他系统请先检查自己的版本与权限。
+在设置里确认 ID 和实际安装版本后启用。远端版本可能与本地 3.5.0 候选不同，不能据此认定候选已发布。非默认端口请换成当地 Alma 的实际端口。不要把本机管理接口暴露给外网。以上接口依据 Windows 版 0.4.3177 核对，其他系统请先检查自己的版本与权限。
 
 ### 配置团队
 
@@ -96,6 +96,10 @@ curl -fsS -X POST http://127.0.0.1:23001/api/plugins/execute-command -H 'Content
 - 工作台按模块展示产品能力。核齐并确认统计范围后才显示比例，验收与交付独立记录。旧任务、成本、重试和资源锁放在流程详情中。跨会话接手需双方确认。
 - 主对话工具为 `plugin--alma-flow--work`。`status` 查当前工作，`board` 查看可派或待核的步骤，`overview` 读取当前线程快照。不会因子任务退出而自动验收。
 
+`board` 默认返回精简视图，`status` 默认返回活动项。需要历史、权限、写域等详情时使用 `detail=full`，并可按 `project`、`goal`、`id` 定位。回执中的 `otherPending` 表示其他目标仍有待办数量，应查全局 `board`，不能把当前目标的结果当作全部待办。精简视图的展示数量不能代替完整核查。
+
+来源或读取范围无法确认时，应保留未知和待核状态，回查原件，不能将未知当作空板或零漏派。文本诊断只提供跟进线索，不能代替授权、实际执行、回执及独立验收。通知与正文的分离还依赖宿主和代理的实际通道；仅修正 Flow 诊断不能证明界面已修复。
+
 ## 更新、恢复与卸载
 
 同 ID 再次安装不会覆盖旧版。从 GitHub 安装的版本优先使用 Alma 的插件更新功能。手动安装的 2.6 如果没有更新源，先停止派单，检查在途任务，备份插件目录及其独立存储，停用后将[发行版](https://github.com/airpot/alma-flow/releases)中的插件文件替换到原插件目录，再刷新并启用。确保只有一个 `alma-flow`，避免解压成重复嵌套目录。更新后重新打开设置进行合并预览。
@@ -114,3 +118,5 @@ curl -fsS -X POST http://127.0.0.1:23001/api/plugins/execute-command -H 'Content
 使用 Node.js 24，在仓库根目录运行 `npm test` 和 `npm run verify`。没有 npm 依赖。自动化覆盖隔离安装与恢复、角色漂移、任务恢复、验收、交付、窗口隔离及发行内容检查。假接口测试不等于在另一台真实电脑付费派单。
 
 [变更记录](CHANGELOG.md) · [第三方组件](THIRD_PARTY.md)
+
+[![Powered by Alma](https://alma.now/badge.svg)](https://alma.now)

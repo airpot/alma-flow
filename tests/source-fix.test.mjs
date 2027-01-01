@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {readBusinessSnapshot, qualifyBusinessSnapshot} from '../business-tasks.mjs?v=3.4.0';
+import {readBusinessSnapshot, qualifyBusinessSnapshot} from '../business-tasks.mjs?v=3.5.0';
 import {dispatchDeficit} from '../dispatch-deficit.mjs';
 
 const scope={project:'p',goal:'g',version:'v'}, root='/work';

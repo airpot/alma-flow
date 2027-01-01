@@ -1,4 +1,4 @@
-import {isAuto} from './transitions.mjs?v=3.4.0';
+import {isAuto} from './transitions.mjs?v=3.5.0';
 const time = value => typeof value === 'number' ? value : Date.parse(value);
 const uuid = '[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}';
 const same = (a, b) => ['project', 'goal', 'id', 'attempt', 'version'].every(k => a[k] === b[k]);

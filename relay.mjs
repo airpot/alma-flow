@@ -1,4 +1,4 @@
-import { receiptIdentityMatches } from './receipts.mjs?v=3.4.0';
+import { receiptIdentityMatches } from './receipts.mjs?v=3.5.0';
 
 const nonempty = value => typeof value === 'string' && value.trim().length > 0;
 

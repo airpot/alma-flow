@@ -1,7 +1,7 @@
 import {readFile} from 'node:fs/promises';
 import {join, posix} from 'node:path';
 import {createHash} from 'node:crypto';
-import {readBusinessSnapshot} from './business-tasks.mjs?v=3.4.0';
+import {readBusinessSnapshot} from './business-tasks.mjs?v=3.5.0';
 
 const hash = s => createHash('sha256').update(s).digest('hex');
 const valid = x => typeof x==='string' && /^[\w.-]+$/.test(x) && !['.','..'].includes(x);

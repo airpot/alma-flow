@@ -26,6 +26,25 @@ test('重复反馈按线程去重，同数换项与重新激活仍可见',async(
  assert((await f.call('Bash',{},original)).flow);
 });
 
+test('同数同项换版本或 attempt 时重新提示，完全重复仍抑制',async()=>{
+ const f=fixture();f.setup();const s=f.states.get('a'),result={stdout:'ok',exitCode:0};
+ s.items.push({project:'other',goal:'g',id:'intake',version:'unrelated',attempt:'unrelated',status:'READY'});
+ s.next.push({project:'p',goal:'g',id:'task',kind:'check',action:'核对'});
+ s.items.push({project:'p',goal:'g',id:'task',version:'v1',attempt:'a1',status:'RUNNING'});
+ assert((await f.call('Bash',{},result)).flow);
+ assert.deepEqual(await f.call('Bash',{},result),result);
+ s.items[2].version='v2';
+ assert((await f.call('Bash',{},result)).flow);
+ assert.deepEqual(await f.call('Bash',{},result),result);
+ s.items[2].attempt='a2';
+ assert((await f.call('Bash',{},result)).flow);
+ assert.deepEqual(await f.call('Bash',{},result),result);
+ s.items[1].version='changed';
+ assert.deepEqual(await f.call('Bash',{},result),result);
+ s.next.reverse();
+ assert.deepEqual(await f.call('Bash',{},result),result);
+});
+
 test('暂停后未发生工具调用，再恢复仍重新提示',async()=>{
  const f=fixture();f.setup();const result={stdout:'ok',exitCode:0};
  assert((await f.call('Bash',{},result)).flow);

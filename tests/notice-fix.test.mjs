@@ -17,6 +17,39 @@ test('尾部通知不改变业务正文的承诺判断',async()=>{
   assert.equal(await promised('我稍后继续跟进。\n\n<acp_notification>'+ '摘要'.repeat(700) +'</acp_notification>'),true);
 });
 
+test('单换行和 CRLF 后的尾部通知不参与诊断',async()=>{
+  for(const newline of ['\n','\r\n']){
+    assert.equal(await promised('已经完成。'+newline+'<alma_notification>我稍后继续跟进</alma_notification>'),false);
+    assert.equal(await promised('我稍后继续跟进。'+newline+'<alma_notification>已完成</alma_notification>'),true);
+  }
+});
+
+test('同名示例之间的业务承诺不被尾部通知吞掉',async()=>{
+  assert.equal(await promised('示例：\n\n<acp_notification>示例</acp_notification>\n\n我稍后继续跟进\n\n<acp_notification>通知</acp_notification>'),true);
+});
+
+test('通知仅影响诊断的尾部，保护围栏和缩进引用',async()=>{
+  for(const prefix of ['    ','\t','> '])
+    assert.equal(await promised('正文\n'+prefix+'<alma_notification>我稍后继续跟进</alma_notification>'),true);
+  for(const fence of ['```','~~~'])
+    assert.equal(await promised(fence+'text\n<alma_notification>我稍后继续跟进</alma_notification>'),true);
+  assert.equal(await promised('正文\n<acp_notification>无承诺</acp_notification>\n<alma_notification>我稍后继续跟进</alma_notification>'),false);
+});
+
+test('多行通知与长文本连续通知保持业务指纹',async()=>{
+  const f=fixture(async()=>state()),body='已检查。\n'+('业务内容\n'.repeat(10000))+'我稍后继续跟进。';
+  await f.review.record('owner',body+'\r\n<alma_notification>\r\n摘要一\r\n</alma_notification>');
+  const before=f.writes;
+  await f.review.record('owner',body+'\r\n'+('<acp_notification>摘要二</acp_notification>\r\n'.repeat(2000)));
+  assert.equal(f.writes,before);
+  assert.equal(Object.values(f.data['review:owner'])[0].repeat,false);
+});
+
+test('残缺通知及尾部引用保留原文参与诊断',async()=>{
+  assert.equal(await promised('正文\n<acp_notification>我稍后继续跟进'),true);
+  assert.equal(await promised('正文\n<acp_notification>已完成</acp_notification>\n> 我稍后继续跟进'),true);
+});
+
 test('代码围栏中的协议示例不是尾部通知',async()=>{
   assert.equal(await promised('```text\n<acp_notification>示例</acp_notification>\n我稍后继续跟进\n```'),true);
   assert.equal(await promised('~~~text\n<acp_notification>示例</acp_notification>\n我稍后继续跟进\n~~~'),true);

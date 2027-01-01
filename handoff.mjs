@@ -1,9 +1,9 @@
 import {createHash} from 'node:crypto';
 import {readFile} from 'node:fs/promises';
 import {join} from 'node:path';
-import {createAutonomy} from './autonomy.mjs?v=3.4.0';
-import {verifiedIntake} from './continuity.mjs?v=3.4.0';
-import {schedule as defaultSchedule} from './schedule.mjs?v=3.4.0';
+import {createAutonomy} from './autonomy.mjs?v=3.5.0';
+import {verifiedIntake} from './continuity.mjs?v=3.5.0';
+import {schedule as defaultSchedule} from './schedule.mjs?v=3.5.0';
 
 const wait={action:'wait'},stop={action:'stop'};
 const marker='[Flow 自动接续]';
@@ -16,12 +16,26 @@ const workspace=t=>t.artifactWorkspaceId||t.workspaceId;
 const pathFor=id=>'threads/'+encodeURIComponent(id);
 const scope=(a,b)=>a.project===b.project&&a.goal===b.goal&&a.version===b.version;
 const obligation=x=>JSON.stringify(['project','goal','version','id','businessId','step','revision'].map(k=>x?.[k]??''));
-function textOnlyDelivery(rows,delivery){
+// Only text or known read-only Flow lookups prove there was no Task or write.
+function readOnlyDelivery(rows,delivery){
  if(!delivery?.requestId||delivery.recovered||!Array.isArray(delivery.obligations)||!delivery.obligations.length)return false;
  const matches=rows.filter(m=>m.metadata?.requestId===delivery.requestId);
  if(matches.length!==1)return false;
- const i=rows.indexOf(matches[0]),m=matches[0],answers=rows.slice(i+1);
- return i>0&&rows[i-1].id===delivery.turn&&m.message?.role==='user'&&m.metadata?.automated===true&&clean(msg(m)).startsWith(marker)&&answers.length>0&&answers.every(a=>a.message?.role==='assistant'&&Array.isArray(a.message.parts)&&a.message.parts.length>0&&a.message.parts.every(p=>p.type==='text'))&&answers.at(-1).metadata?.turnEndReason==='stop';
+ const m=matches[0],i=rows.indexOf(m),answers=rows.slice(i+1);
+ if(i<=0||rows[i-1].id!==delivery.turn||m.message?.role!=='user'||m.metadata?.automated!==true||!msg(m).startsWith(marker)||!answers.length)return false;
+ const readIds=new Set();
+ for(const {message} of answers){
+  if(!['assistant','tool'].includes(message?.role)||!Array.isArray(message.parts)||!message.parts.length)return false;
+  for(const p of message.parts){
+   if(p?.type==='text'&&message.role==='assistant')continue;
+   if(p?.type==='tool-result'&&p.toolCallId&&readIds.delete(p.toolCallId))continue;
+   if(message.role!=='assistant'||p?.type!=='tool-call'||!['plugin--alma-flow--work','alma-flow.work'].includes(p.toolName))return false;
+   const args=p.args??p.input;
+   if(!['board','status'].includes(args?.action)||p.input&&p.args&&p.input.action!==p.args.action)return false;
+   if(p.toolCallId)readIds.add(p.toolCallId);
+  }
+ }
+ return true;
 }
 const pause=/暂停|停止|取消|不要继续|别再|先停|撤销|\b(?:pause|stop|cancel|revoke)\b/i;
 export function authorizedGoal(text){
@@ -107,7 +121,9 @@ export function createHandoff({store,control,storagePath,policy,api=local,now=()
   if(decision?.action!=='send'||typeof decision.progress!=='string'||!decision.progress||typeof decision.reason!=='string'||!decision.reason)return wait;
   const background=typeof schedule==='function'&&backgroundOnly(run,owner);
   if(!idle(run,owner)&&!background||t.isGenerating)return wait;
-  if(!last||last.message.role!=='assistant'||last.metadata?.turnEndReason!=='stop')return wait;
+  if(!last||last.message.role!=='assistant')return wait;
+  const readOnly=readOnlyDelivery(rows,g.delivery),failedTurn=last.metadata?.turnEndReason==='error';
+  if(last.metadata?.turnEndReason!=='stop'&&!(failedTurn&&readOnly))return wait;
   if(plan.requiresApproval===true||run?.activity?.awaitingApproval===true)return wait;
   const ended=Date.parse(last.updatedAt||last.createdAt);if(!Number.isFinite(ended)||now()-ended<8000)return wait;
   const candidates=s.items.filter(i=>!['DONE','CANCELLED','BLOCKED','PAUSED','UNKNOWN'].includes(i.status)&&!i.needsCheck);
@@ -118,8 +134,9 @@ export function createHandoff({store,control,storagePath,policy,api=local,now=()
   const progress=decision.progress;
   const obligations=[...new Set([...(decision.ready??[]),...(decision.dispatchPlan?.unfulfilled??[])].filter(x=>['project','goal','version','id'].every(k=>typeof x?.[k]==='string'&&x[k])).map(obligation))].sort();
   const unstarted=obligations.filter(k=>!s.items.some(i=>obligation(i)===k&&(i.instance||i.attempt||i.attempts?.length)));
-  if(textOnlyDelivery(rows,g.delivery)&&['ready','dispatch_deficit'].includes(decision.reason)&&obligations.length&&!unstarted.length&&obligations.every(k=>g.delivery.obligations.includes(k))&&!decision.reviewQueue?.length)return wait;
-  const recovery=g.progress===progress&&textOnlyDelivery(rows,g.delivery)&&unstarted.some(k=>g.delivery.obligations.includes(k));
+  if(failedTurn&&!unstarted.length)return wait;
+  if(readOnly&&['ready','dispatch_deficit'].includes(decision.reason)&&obligations.length&&!unstarted.length&&obligations.every(k=>g.delivery.obligations.includes(k))&&!decision.reviewQueue?.length)return wait;
+  const recovery=g.progress===progress&&readOnly&&unstarted.some(k=>g.delivery.obligations.includes(k));
   if(g.progress===progress&&!recovery)return wait;
   return {action:'send',turn:last.id,progress,obligations,recovery};
  }

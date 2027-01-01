@@ -1,5 +1,5 @@
 import {createHash} from 'node:crypto';
-import {isAuto} from './transitions.mjs?v=3.4.0';
+import {isAuto} from './transitions.mjs?v=3.5.0';
 const nonempty = value => typeof value === 'string' && value.trim().length > 0;
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const main = ctx => nonempty(ctx?.threadId) && ctx.threadId !== 'cli' &&

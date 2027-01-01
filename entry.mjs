@@ -171,7 +171,13 @@ export function createEntry({store,ledger,control,stopped,context}){
     const ready=relevant.filter(n=>n.kind==='ready').length,check=relevant.length-ready;
     if(!ready&&!check&&!row){feedbackSeen.delete(id);return}
     const identity=x=>[x.project,x.goal,x.id,x.version,x.attempt];
-    const signature=JSON.stringify([relevant.map(n=>[n.project,n.goal,n.id,n.kind,n.action,n.reason,n.role,n.diagnostic]).sort((a,b)=>JSON.stringify(a).localeCompare(JSON.stringify(b))),row?identity(row):null]);
+    const itemKey=x=>JSON.stringify([x.project,x.goal,x.id]);
+    const items=new Map(s.items.map(x=>[itemKey(x),x]));
+    const entries=relevant.map(n=>{
+      const item=items.get(itemKey(n));
+      return JSON.stringify([n.project,n.goal,n.id,n.kind,n.action,n.reason,n.role,n.diagnostic,item?.version,item?.attempt]);
+    }).sort((a,b)=>a.localeCompare(b));
+    const signature=JSON.stringify([entries,row?identity(row):null]);
     if(feedbackSeen.get(id)===signature)return;
     if(feedbackSeen.size>=256&&!feedbackSeen.has(id))feedbackSeen.delete(feedbackSeen.keys().next().value);
     feedbackSeen.set(id,signature);

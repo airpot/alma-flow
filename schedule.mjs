@@ -1,5 +1,5 @@
-import {dispatchDeficit} from './dispatch-deficit.mjs?v=3.4.0';
-import {isAuto,transition} from './transitions.mjs?v=3.4.0';
+import {dispatchDeficit} from './dispatch-deficit.mjs?v=3.5.0';
+import {isAuto,transition} from './transitions.mjs?v=3.5.0';
 import {createHash} from 'node:crypto';
 
 const ids=['project','goal','version','id','attempt','bashId'];

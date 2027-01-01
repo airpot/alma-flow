@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {readBusinessSnapshot, qualifyBusinessSnapshot} from '../business-tasks.mjs?v=3.4.0';
+import {readBusinessSnapshot, qualifyBusinessSnapshot} from '../business-tasks.mjs?v=3.5.0';
 
 const scope = {project:'p', goal:'g', version:'v'};
 const state = () => ({ok:true, plans:[{...scope, closed:false, automatic:true, ids:[]}], items:[], next:[], jobs:[]});
@@ -14,7 +14,7 @@ async function qualified() {
 
 async function planner() {
   let module;
-  try { module = await import('../triage.mjs?v=3.4.0'); } catch (error) {
+  try { module = await import('../triage.mjs?v=3.5.0'); } catch (error) {
     if (error.code !== 'ERR_MODULE_NOT_FOUND') throw error;
   }
   assert.equal(typeof module?.planTriage, 'function', 'planTriage must be exported');

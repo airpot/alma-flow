@@ -1,7 +1,7 @@
 import {createHash} from 'node:crypto';
-import {planTriage as defaultPlanTriage} from './triage.mjs?v=3.4.0';
-import {schedule} from './schedule.mjs?v=3.4.0';
-import {reconcileReceipts} from './receipts.mjs?v=3.4.0';
+import {planTriage as defaultPlanTriage} from './triage.mjs?v=3.5.0';
+import {schedule} from './schedule.mjs?v=3.5.0';
+import {reconcileReceipts} from './receipts.mjs?v=3.5.0';
 
 const key=owner=>'review:'+owner;
 const inScope=(n,f)=>(!f.id||n.id===f.id)&&(!f.project||n.project===f.project&&n.goal===f.goal);
@@ -9,20 +9,33 @@ const promise=text=>typeof text==='string'&&/(?:我|稍后|下一步|随后|之�
 // Only a complete, standalone trailing protocol block is excluded from diagnosis.
 function businessText(text){
   if(typeof text!=='string')return '';
-  let end=text.length;
-  while(true){
-    const part=text.slice(0,end),match=/(?:^|\n\s*\n)( {0,3})<(acp_notification|alma_notification)>([\s\S]*?)<\/\2>\s*$/.exec(part);
-    if(!match)break;
-    const start=match.index+(match[0].length-match[0].trimStart().length),prefix=part.slice(0,start);
-    let fence=null;
-    for(const line of prefix.split(/\r?\n/)){
-      const m=/^ {0,3}(`{3,}|~{3,})/.exec(line);
-      if(m){if(!fence)fence=m[1];else if(m[1][0]===fence[0]&&m[1].length>=fence.length)fence=null}
+  let fence=null,open=null,tail=null,businessEnd=0;
+  for(const match of text.matchAll(/[^\n]+\n?|\n/g)){
+    const line=match[0].replace(/\r?\n$/,''),start=match.index;
+    if(!open){
+      const marker=/^ {0,3}(`{3,}|~{3,})/.exec(line);
+      if(marker){
+        if(!fence)fence=marker[1];
+        else if(marker[1][0]===fence[0]&&marker[1].length>=fence.length)fence=null;
+      }
     }
-    if(fence)break;
-    end=match.index;
+    const opening=!fence&&/^ {0,3}<(acp_notification|alma_notification)>/.exec(line);
+    if(opening){
+      if(open){businessEnd=start;tail=null}
+      open=opening[1];
+      if(tail===null)tail=businessEnd;
+    }
+    if(open){
+      const close=`</${open}>`,from=opening?opening[0].length:0,at=line.indexOf(close,from);
+      if(at!==-1){
+        if(line.slice(at+close.length).trim()){open=null;tail=null;businessEnd=start+line.length}
+        else open=null;
+      }
+    }else if(!opening&&line.trim()){
+      tail=null;businessEnd=start+line.length;
+    }
   }
-  return text.slice(0,end);
+  return tail!==null&&!open?text.slice(0,tail):text;
 }
 
 export function createReview({store,ledger,control,stopped,planTriage=defaultPlanTriage}){

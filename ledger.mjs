@@ -1,9 +1,9 @@
-import {assignRoute,transition,transitions,designQueue,isAuto} from './transitions.mjs?v=3.4.0';
+import {assignRoute,transition,transitions,designQueue,isAuto} from './transitions.mjs?v=3.5.0';
 export {designQueue};
 import { createHash, randomUUID } from 'node:crypto';
 import path from 'node:path';
-import {assessContinuity} from './continuity.mjs?v=3.4.0';
-import {portfolio} from './portfolio.mjs?v=3.4.0';
+import {assessContinuity} from './continuity.mjs?v=3.5.0';
+import {portfolio} from './portfolio.mjs?v=3.5.0';
 
 /*
  * createLedger(store)(threadId, input) -> JSON response.
@@ -195,8 +195,18 @@ export function createLedger(store, { strict = false, verifyBusiness } = {}) {
       let group = scope && visibleGroups.find(g => g.project === project && g.goal === goal);
       const receiptAdvice = () => {
         const result = advice([group], locks);
-        const otherGroups = visibleGroups.filter(g => g.project === project && g !== group);
-        result.next.push(...advice(otherGroups, locks).next.filter(x => x.kind === 'ready'));
+        // Reuse the owner-filtered, locked snapshot. Never expose foreign IDs on tool writes.
+        const otherPending={ready:0,check:0};
+        for(const g of visibleGroups){
+          if(g===group||g.plan?.closed)continue;
+          for(const n of advice([g],locks).next){
+            if(n.kind==='ready'){
+              if(g.project===project)result.next.push(n);
+              otherPending.ready++;
+            }else if(n.kind==='check')otherPending.check++;
+          }
+        }
+        if(otherPending.ready||otherPending.check)result.otherPending=otherPending;
         return result;
       };
       const checked=groups=>groups.flatMap(g=>currentRequirements(g).map(r=>({

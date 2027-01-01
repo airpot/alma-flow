@@ -1,4 +1,4 @@
-import * as tasks from './business-tasks.mjs?v=3.4.0';
+import * as tasks from './business-tasks.mjs?v=3.5.0';
 
 const ids=['project','goal','version','id'];
 const key=x=>JSON.stringify(ids.map(k=>x?.[k]??''));
