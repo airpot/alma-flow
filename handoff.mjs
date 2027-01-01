@@ -18,11 +18,12 @@ const scope=(a,b)=>a.project===b.project&&a.goal===b.goal&&a.version===b.version
 const obligation=x=>JSON.stringify(['project','goal','version','id','businessId','step','revision'].map(k=>x?.[k]??''));
 // Only text or known read-only Flow lookups prove there was no Task or write.
 function readOnlyDelivery(rows,delivery){
- if(!delivery?.requestId||delivery.recovered||!Array.isArray(delivery.obligations)||!delivery.obligations.length)return false;
- const matches=rows.filter(m=>m.metadata?.requestId===delivery.requestId);
+ const sent=delivery?.recovered?delivery.retry:delivery;
+ if(!sent?.requestId||!Array.isArray(delivery.obligations)||!delivery.obligations.length)return false;
+ const matches=rows.filter(m=>m.metadata?.requestId===sent.requestId);
  if(matches.length!==1)return false;
  const m=matches[0],i=rows.indexOf(m),answers=rows.slice(i+1);
- if(i<=0||rows[i-1].id!==delivery.turn||m.message?.role!=='user'||m.metadata?.automated!==true||!msg(m).startsWith(marker)||!answers.length)return false;
+ if(i<=0||rows[i-1].id!==sent.turn||m.message?.role!=='user'||m.metadata?.automated!==true||!msg(m).startsWith(marker)||!answers.length)return false;
  const readIds=new Set();
  for(const {message} of answers){
   if(!['assistant','tool'].includes(message?.role)||!Array.isArray(message.parts)||!message.parts.length)return false;
@@ -135,8 +136,10 @@ export function createHandoff({store,control,storagePath,policy,api=local,now=()
   const obligations=[...new Set([...(decision.ready??[]),...(decision.dispatchPlan?.unfulfilled??[])].filter(x=>['project','goal','version','id'].every(k=>typeof x?.[k]==='string'&&x[k])).map(obligation))].sort();
   const unstarted=obligations.filter(k=>!s.items.some(i=>obligation(i)===k&&(i.instance||i.attempt||i.attempts?.length)));
   if(failedTurn&&!unstarted.length)return wait;
+  // A consumed retry cannot suppress a newly ready independent item.
+  if(failedTurn&&g.delivery.recovered&&!unstarted.some(k=>!g.delivery.obligations.includes(k)))return wait;
   if(readOnly&&['ready','dispatch_deficit'].includes(decision.reason)&&obligations.length&&!unstarted.length&&obligations.every(k=>g.delivery.obligations.includes(k))&&!decision.reviewQueue?.length)return wait;
-  const recovery=g.progress===progress&&readOnly&&unstarted.some(k=>g.delivery.obligations.includes(k));
+  const recovery=g.progress===progress&&readOnly&&!g.delivery.recovered&&unstarted.some(k=>g.delivery.obligations.includes(k));
   if(g.progress===progress&&!recovery)return wait;
   return {action:'send',turn:last.id,progress,obligations,recovery};
  }

@@ -78,3 +78,22 @@ test('a linked read-only board turn recovers once; writes, cancellation and ambi
   assert.equal(f.sent.length,['board','status','error'].includes(mode)?2:1,mode);
  }
 });
+
+
+test('a second failed read-only turn does not suppress an independent new obligation',async()=>{
+ for(const addNew of [false,true]){
+  const f=fixture();const first=createHandoff(f.options);await first.message({threadId:f.owner,content:f.request});await first.tick();first.dispose();
+  for(let i=1;i<=2;i++){
+   f.append(f.message(`auto${i}`,'user',f.sent[i-1].text,{automated:true,requestId:`r${i}`}));
+   const response=f.message(`answer${i}`,'assistant','read',{turnEndReason:'error'});
+   response.message.parts.push({type:'tool-call',toolName:'plugin--alma-flow--work',args:{action:'board'}});f.append(response);
+   if(i===2&&addNew){
+    const b={...f.item,id:'new'};f.state.items.push(b);f.state.plans[0].ids.push(b.id);
+    Object.assign(f.item,{status:'RUNNING',instance:'worker',attempt:'a1',attempts:[{version:'auto1',attempt:'a1',instance:'worker',trustedBinding:true}]});
+    f.state.next=[{...f.item,kind:'inflight'},{...b,kind:'ready'}];
+   }
+   for(let n=0;n<3;n++){const h=createHandoff(f.options);await h.tick();h.dispose()}
+   assert.equal(f.sent.length,i===2&&addNew?3:2);
+  }
+ }
+});

@@ -34,7 +34,10 @@ export function createAutonomy({store, inspect, send, recover, now = Date.now} =
   };
   const accept = (g, requestId) => {
     g.acceptedAt=now();
-    if(g.pendingRecovery && g.delivery) g.delivery.recovered=true;
+    if(g.pendingRecovery && g.delivery){
+      g.delivery.recovered=true;
+      g.delivery.retry={turn:g.pending,requestId:short(requestId)?requestId:null};
+    }
     else g.delivery={turn:g.pending,requestId:short(requestId)?requestId:null,obligations:g.pendingObligations??[],recovered:false};
     g.pending=null;delete g.pendingPhase;delete g.pendingToken;delete g.pendingPreviousProgress;delete g.pendingRequestId;delete g.pendingFault;delete g.pendingObligations;delete g.pendingRecovery;
   };

@@ -85,3 +85,12 @@ test('倒序完成的同进度承诺仍被记录',async()=>{
   await f.review.record('owner','当前状态已检查');release();await older;
   assert.equal(Object.values(f.data['review:owner'])[0].promised,true);
 });
+
+
+test('a fence marker with trailing text is not a closing fence',async()=>{
+ for(const marker of ['```','~~~']){
+  const tag='<alma_notification>我会继续推进</alma_notification>';
+  assert.equal(await promised(`${marker}text\n${marker}not-a-close\n${tag}`),true);
+  assert.equal(await promised(`${marker}text\n${marker}not-a-close\n${marker}  \n${tag}`),false);
+ }
+});
