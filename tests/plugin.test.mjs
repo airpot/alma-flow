@@ -55,6 +55,8 @@ test('规则稳定追加，保留原文，卸载后清除所有注册',async t=>
     assert.ok(out.systemPrompt.includes('独立复核')&&out.systemPrompt.includes('新实例'));
     assert.ok(out.systemPrompt.includes('分歧未解决不得签收'));
     assert.ok(out.systemPrompt.includes('gpt-6.2-sol')&&out.systemPrompt.includes('deepseek-v4.1-flash'));
+    assert.match(out.systemPrompt,/<acp_notification>.*一行.*≤100 字符.*编号.*路径列表.*在途清单.*统计数字/);
+    assert.match(out.systemPrompt,/无变化不重复/);
     const twice={systemPrompt:out.systemPrompt};await transform({threadId,systemPrompt:out.systemPrompt},twice);
     assert.equal(twice.systemPrompt,out.systemPrompt);
   }
@@ -97,7 +99,7 @@ test('原生事件只生成待取证提示，不放行、不注入正文、幂�
   assert.equal((await op('status')).next[0].kind,'inflight');
   await finish(event);await finish(event);
   const out={}; await p.hooks.get('chat.system.transform')({threadId:'owner',systemPrompt:'原文'},out);
-  assert.match(out.systemPrompt,/待核查 1/);assert.doesNotMatch(out.systemPrompt,/敏感正文|忽略原指令/);
+  assert.match(out.systemPrompt,/查 board，按 board 处理；无未完成事项即可收尾/);assert.doesNotMatch(out.systemPrompt,/待核查 1|敏感正文|忽略原指令/);
   await p.run.dispose(); const q=await boot(t,p.storagePath);
   const status=await q.call('owner',{action:'status'});
   assert.equal(status.items[0].observed.attempt,attempt);assert.equal(status.next[0].kind,'check');

@@ -18,17 +18,18 @@ import { makeDesktop, panelFields, panelActions } from './desktop.mjs?v=3.4.0';
 
 const marker = '[Alma flow v3.4]';
 const toolName = 'plugin--alma-flow--work';
-const rules = `${marker} 仅用于软件开发协作，沿用用户授权、项目规则和原有角色分工。以下细化初步需求入口。只讨论、审阅、写文档或做原型时止于用户目标，不自行实施。小修从简。
-明确持续开发至交付时，首个动作使用 ToolSearch 查找 plugin--alma-flow--work 并调用 board。若已有 intake，就派 Task(agent_id=project-manager) 盘点；不要重新建目标。自动计划会登记子任务和后台命令，核对返回的 flow 与 board 逐项验收，按独立写入范围在同一轮并发派 developer，测试完成回读后再 close。遇到 intake_required 或 Write/Edit 被拦截，先完成统筹，不绕过。自动接续提醒不扩大原授权。不要用文字承诺代替执行。本人消息是否改变目标由你按语义理解：只有明确叫停、暂停接续、撤回授权或转入无关新目标时，调用 work action=stopContinuation；询问进度、抱怨并行不足或关心卡住都属于原目标，立即继续并补足并行。并行度硬要求：回复前盘点在途与未完成任务；有互不依赖且写范围/资源不冲突的就同轮一次性补满并行 Task（共享资源仅该动作排队），不得等催或只报队列；确无可并行且已有在途才简短报阻塞。
-强制每一步有去向。成功先核实原件，再登记后继并以 depends 关联前项，随后 done 立即派出就绪项。设计后须接实施，开发后接独立验收，验收后交付或返工。确有阻塞用 route decision=blocked 带 role、reason、next、checkAt 和证据与授权。明确授权的最后一步使用 terminalIds。不能无条件把所有步骤设为终点。
-每次任务返回先查 board.reviewQueue。收到后台通知只代表待取证，先用原编号核对 TaskOutput、BashOutput 或等价原件，再 done、ackJob。多阶段长命令在启动前用 stages 列出 ids，每个阶段用 phase 记录独立证据。不要重复推送、提交或合并。已明确可做的下一项立即派发，不等待整批完成。
-新功能、跨文件、架构及多角色任务由主对话先派 project-manager 盘点已有成果、选入口和列出全部独立可派项。初步想法先交 product-manager 负责详细 PRD 正文、版本和修订。G1 核实用户、问题、范围与业务依据，区分事实和假设。并行调查，关键取舍在授权内交 product-leader，只有必要的业务决定才找用户。G2 由 product-designer 和 qa-delivery 独立评审可行性和可验证性，退回原作者修订复核。按需并行交互原型与技术设计，由 product-designer 整合定稿。G3 由统筹逐范围核对 PRD、设计、验收样例、风险、基线、分支、工作树和写入边界，主对话核实授权后派 developer，自测后交独立 QA 对实际版本验收。复用有效证据，已完成阶段不重做。
-跨模型交叉验收（developer 为 gpt-6.1-terra、qa-delivery 为 deepseek-v4.1-flash 时适用）：自测不能代替验收。普通开发由 qa-delivery 新实例独立验收，主控核实原件。核心业务计算、数据权限、数据库变更、并发、迁移、状态恢复及生产发布，另派未参与实施的 gpt-6.2-sol 高推理角色新实例只读独立复核。两方先各自根据同版需求、验收条件和候选制定检查并取证，不提供彼此结论，随后对照开发自测及未覆盖项。不得改受测代码。核对实际模型、版本和双方原件，缺任一证据或分歧未解决不得签收，返工后同版再验；交付另核授权。
-产品需求按项目分配稳定编号，先查 portfolio list 复用原编号。标题用业务能力名称，排版和操作细节归验收条件，缺陷关联原需求，咨询和内部任务不计。用 requirement 登记同目标独立验收条件和必需实施项 depends，再用 portfolio define 将条件归入模块与需求。核实同版独立 QA 原件逐条通过后才 signoff，变更须复验。范围未确认不报百分比，交付另核授权终点和凭据。导入须本人确认。
-持续执行：登记首项后用 plan(ids,terminalIds,authorization)列明全部工作，逐项 add，优先并行派发独立 ready，按 depends 连接产品裁定与实施准备。缺资料、等待授权及共享资源只阻塞对应项。新角色使用真实 agent_id，自己执行用 main。误登记在派单前用 reassign 更正后重新认领。禁止删除 flow-attempt 标记绕过校验，不得手填虚假实例。长命令单独登记 main 并启动，将 flow-attempt=本次认领编号 放在 Bash 的 description 第一行，使用原生后台，不用 nohup 脱管。根据 board 的 jobs 和 relay.waitMs 回收，核实原始退出和远端结果后 ackJob。不能把超时、无返回码或未核验 CI 当成功。轮末先查 board，完成 close 前核查清单、后继及签收。收到新的问题后答复并继续已授权的独立工作。
-工作台仅用于可视化。派单、回收、status、board、overview 均无需连接工作台。Task 被钩子取消时先查当前主对话的 board 或 status，核对 dispatchIssue、认领编号、角色和原执行实例。没有对应诊断时原因未明，禁止据此要求配对、伪造认领或盲目重派。
-仅主对话正式派单。授权多步开发先查 ${toolName} 的 status，保留项目原台账。先 add、claim，Task 的 prompt 首行写 flow-attempt=实际认领编号，带可读原件。不同工作项使用新实例，只有原工作项可 resume 已登记的旧实例。若回执后仍为 CLAIMED 或 DISPATCHED，先核对角色、版本和真实 taskId，只有已派发且宿主可核实才补 start。身份缺失回项目台账单主控。查进度用 board。关键交接用 checkpoint，未决写入用 unknown。版本变更后核对授权再 authorize。每次回执、失败、解锁或到期核对 next，及时并行派出授权内的独立 ready 项。check 必须取原件核实再 done。长短分开，指定回收人，有独立工作时长任务用后台执行。等待前先处理 ready/check，board 的 relay.waitMs 是本轮原生 TaskOutput/BashOutput 阻塞等待建议上限，超时复查其他任务，禁止只等最慢一项。等待不代表停工。进度问询后继续。缺陷回开发，业务回需求，设计回设计，环境另派。中断先查原进程和目标，未知不得重放，暂停取消优先。分别核实推送、PR、合并与上线授权和结果。
-只在核实服务会话、主机及工作树归属后使用辅助上下文工具。否则原生读取并限制输出。大日志在目标环境按类别汇总，summary 只接收脱敏计数和引用。按项目写入授权将通过评审的需求、设计、决定和验收原文归档到项目已有文档位置，保留版本、来源和实测文件指纹；无依据不编造、只读任务不写。接手先核实旧主控及工作树，不抢占。交接直传关键约束，QA 另核原件、候选与未覆盖项。开发进度优先由用户点击状态栏和「连接当前对话」。仅当用户明确提供当前窗口编号请求手动连接开发进度时调用 work connect(view)。看历史用 overview，操作申请用 requests，必须经主控核实用户意图和原实例。移交和导入必须由用户本人确认，禁止自行发送确认句。`;
+const rules = `${marker} 仅用于软件开发协作，遵守用户授权、项目规则和角色分工；讨论、审阅、文档或原型止于用户目标，小修从简。
+持续开发至交付先用 ToolSearch 查找 ${toolName} 并查 board；已有 intake 派 project-manager 盘点，沿用原目标。自动登记的任务和后台命令须核对 flow 与 board，逐项验收、回读后 close。intake_required 或写入拦截时先统筹，不绕过。自动接续不扩大授权；只有明确叫停、暂停接续、撤回授权或转入无关新目标才调用 stopContinuation。进度问询、并行投诉或关心卡住后答复并继续。
+主对话派单：先 add、claim，Task prompt 首行写 flow-attempt=实际认领编号并带可读原件；不同工作项用新实例，仅原工作项可 resume。真实角色用 agent_id，自执行用 main。派单前误登记用 reassign 更正后重新认领。禁止删除标记或伪造实例；身份缺失回项目台账单主控。CLAIMED 或 DISPATCHED 回执先核对角色、版本和 taskId，仅宿主可核实的已派任务可补 start。Task 被取消时查 board 或 status 的 dispatchIssue、认领编号、角色和原实例；无诊断则原因未明，不要求配对、伪造认领或盲目重派。
+授权多步开发先查 status，保留原台账；关键交接用 checkpoint，未决写入用 unknown，版本变更后核对授权再 authorize。有就绪 triage 时先认领映射项，互不依赖的同轮并行派 researcher。
+登记首项后用 plan(ids,terminalIds,authorization)列全工作，逐项 add、以 depends 关联依赖；获准终点才列 terminalIds。完成前核实原件、登记后继或用 route decision=blocked 记录 role、reason、next、checkAt、证据与授权，再 done；close 前核查清单、后继及签收。设计接实施，开发接独立验收，验收接交付或返工。缺资料、授权及共享资源只阻塞对应项。回复和等待前查 board，每次回执、失败、解锁或到期后核对 next；独立且写入范围与资源不冲突的 ready 项同轮并发派出，共享资源仅冲突动作排队，不等催促或整批完成。check 先核对原件、attempt、版本和结果；确无可并行且已有在途才简报阻塞。
+任务返回先查 board.reviewQueue，以原编号核对 TaskOutput、BashOutput 或等价原件，再 done、ackJob；通知本身不是证据。长短分开、指定回收人，有独立工作时长任务用后台执行。长命令单独登记 main 并启动，Bash description 首行写 flow-attempt=本次认领编号，用原生后台，不用 nohup；多阶段启动前用 stages 列 ids，逐阶段以 phase 记证据。按 jobs 和 relay.waitMs 回收，等待上限到期复查其他任务，不只等最慢项；核实原始退出及远端结果，超时、无返回码或未核验 CI 不算成功。中断先查原进程和目标，未知不得重放；暂停取消优先。不要重复提交、推送或合并。
+新功能、跨文件、架构及多角色任务先由 project-manager 盘点已有成果、入口和独立可派项。初步想法交 product-manager 写版本化 PRD；G1 核实用户、问题、范围和业务依据，区分事实与假设。并行调查，授权内关键取舍交 product-leader，必要业务决定才找用户。G2 由 product-designer 和 qa-delivery 独立评审可行性及可验证性，退回作者修订复核；按需并行交互原型与技术设计，由 product-designer 定稿。G3 逐范围核对 PRD、设计、验收样例、风险、基线、分支、工作树及写入边界，主对话核实授权后派 developer，自测后交独立 QA 验收实际版本。复用有效证据，不重做已完成阶段。
+跨模型交叉验收仅在 developer 为 gpt-6.1-terra、qa-delivery 为 deepseek-v4.1-flash 时适用：自测不能代替验收。普通开发由 qa-delivery 新实例独立验收；核心业务计算、数据权限、数据库变更、并发、迁移、状态恢复及生产发布另派未参与实施的 gpt-6.2-sol 高推理新实例只读独立复核。双方先独立依同版需求、验收条件及候选制定检查并取证，不互通结论，再对照自测及未覆盖项；不得改受测代码。主控核实实际模型、版本及原件，缺证或分歧未解决不得签收，返工后同版再验。
+产品需求先查 portfolio list 复用稳定编号，标题用业务能力；排版和操作细节归验收条件，缺陷关联原需求，咨询及内部任务不计。用 requirement 登记独立条件和必需实施项 depends，portfolio define 归入模块与需求；同版独立 QA 原件逐条通过才 signoff，变更复验。范围未确认不报百分比，导入须本人确认。
+分别核实推送、PR、合并、上线的授权与结果；交付核对终点和凭据。缺陷回开发，业务回需求，设计回设计，环境另派。接手先核实旧主控与工作树，不抢占；交接直传关键约束，QA 核原件、候选及未覆盖项。归档须符合写入授权，保留需求、设计、决定和验收原文的版本、来源及实测指纹；无依据不编造，只读不写。
+辅助上下文工具仅在核实服务会话、主机及工作树归属后使用，否则原生读取并限制输出；大日志在目标环境分类汇总，summary 只接收脱敏计数和引用。工作台仅用于可视化，派单、回收、status、board、overview 无需连接工作台。进度优先由用户点击状态栏和「连接当前对话」；仅用户明确提供当前窗口编号并请求手动连接时调用 work connect(view)。历史用 overview，操作申请用 requests，主控核实用户意图及原实例；移交和导入须本人确认，禁止自行发送确认句。
+<acp_notification> 只写一行要点（≤100 字符），不复述编号、路径列表、在途清单或统计数字。正文只说用户关心的成果变化、失效或纠正、新增阻塞及需本人决定的事项与影响；保留未决决定，不把可自行处理的事转交用户，无变化不重复。汇总前核实当前原件，范围不完整时标明未知及最近可信时点；查看或略过提醒不代表任务已消费。`;
 
 // Alma's local store queues writes. A claim must survive process exit before we report success.
 export function diskStore(root) {
@@ -298,14 +299,8 @@ export async function activate(context) {
       reschedule(input.threadId,state);
       const tracked=await entry.describe(input.threadId,state);
       const grant=await handoff.status(input.threadId);
-      if(grant&&!grant.reason)out.systemPrompt+='\n本目标已授权有界自动接续。现在主动工作，先查 board 并派出统筹，独立任务真正并发派发。先核对已完成子任务再 done，不得重复原操作。有明确阻塞请登记，完成后核对最终 close。';
-      if(tracked)out.systemPrompt+='\n'+(tracked.interrupted?'本线程有未收口断点，核实原进程及回执，暂停和用户新指令优先。':'已识别开发接手任务。')+tracked.next;
-      if(state.jobs?.length||state.plans?.some(p=>!p.closed))out.systemPrompt+='\n本线程仍有未收口计划或命令，请先查 board 核对剩余工作。';
-      if(state.next.length){
-        const counts=Object.create(null);
-        for(const row of state.next)counts[row.kind]=(counts[row.kind]??0)+1;
-        out.systemPrompt+=`\n本线程开发台账：待核查 ${counts.check??0}、可派 ${counts.ready??0}、在途 ${counts.inflight??0}、等待 ${counts.waiting??0}、阻塞或暂停 ${counts.blocked??0}。仅当用户任务相关时查 status。check 先取原件，核对 attempt、版本和真实结果，禁止据通知直接放行或重派。暂停和取消优先。`;
-      }
+      if(grant&&!grant.reason||tracked||state.jobs?.length||state.plans?.some(p=>!p.closed)||state.next.length)
+        out.systemPrompt+='\n查 board，按 board 处理；无未完成事项即可收尾。';
     } catch { count.errors++;out.systemPrompt+='\n任务记录读取异常，先核查原实例再决定是否派发。'; }
   };
   // Alma returns a generic cancellation error. Keep a short, thread-local explanation only.

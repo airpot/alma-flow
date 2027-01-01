@@ -54,19 +54,7 @@ function existingMatch(policy,t,rows,g){
 }
 function idle(r,id){const a=r?.activity;return r?.id===id&&r.busy===false&&r.state==='done'&&a?.generating===false&&a.goalRunning===false&&['sending','queuedSteers','pendingResumes','backgroundTasks','backgroundShells'].every(k=>a[k]===0)}
 function backgroundOnly(r,id){const a=r?.activity;return r?.id===id&&typeof r.busy==='boolean'&&['done','running'].includes(r.state)&&a?.generating===false&&a.goalRunning===false&&['sending','queuedSteers','pendingResumes'].every(k=>a[k]===0)&&['backgroundTasks','backgroundShells'].every(k=>Number.isSafeInteger(a[k])&&a[k]>=0)&&(a.backgroundTasks>0||a.backgroundShells>0)}
-function guidance(s,host={},decision={}){
- const plan=decision.dispatchPlan, queue=decision.reviewQueue??[];
- const ids=xs=>xs.filter(x=>typeof x==='string'&&/^[a-zA-Z0-9._-]{1,128}$/.test(x)).slice(0,6).join(',');
- const receipt=queue.filter(x=>x.reason!=='business_review');
- const review=queue.length-receipt.length;
- const parts=[marker+' 仅原授权。查 board.reviewQueue 与 jobs，核对原件后 ackJob。'];
- if(receipt.length)parts.push('待核 '+receipt.length+' '+ids(receipt.map(x=>x.bashId||x.id))+'。失联不重跑。');
- if(review)parts.push('索引待核 '+review+' 项，先只读核对主线、依赖与认领。');
- if(plan?.unfulfilled?.length)parts.push('eligible='+plan.eligible.length+'，缺派 '+plan.unfulfilled.length+' '+ids(plan.unfulfilled.map(x=>x.id))+'。');
- if(decision.ready?.length)parts.push('就绪 '+decision.ready.length+' 项。');
- parts.push('主控先认领映射项，再将互不依赖的 triage 同轮并行派 researcher；核对原件和实例，禁止重放。');
- return parts.join('');
-}
+function guidance(){return marker+' 查 board，按 board 处理；无未完成事项即可收尾。';}
 export function createHandoff({store,control,storagePath,policy,api=local,now=()=>Date.now(),interval=4000,onReview,schedule=defaultSchedule}){
  let disposed=false,busy=false,timer;const reviewed=new Map();
  const config=policy??(async()=>{try{return JSON.parse(await readFile(join(storagePath,'relay-policy.json'),'utf8'))}catch{return null}});

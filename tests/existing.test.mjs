@@ -23,7 +23,7 @@ test('existing 策略按原消息、线程、工作区和模型精确恢复，�
  const grant=await h.status(f.owner);
  assert.equal(grant?.origin,'origin');assert.equal(f.sent.length,1);
  assert.equal(grant.limit,undefined); assert.equal(grant.expiresAt,undefined);
- assert.equal(f.reviews.length>0,true);assert.match(f.sent[0].text,/reviewQueue/);assert.match(f.sent[0].text,/ackJob/);h.dispose();
+ assert.equal(f.reviews.length>0,true);assert.match(f.sent[0].text,/查 board.*按.*处理.*无未完成.*收尾/);assert.equal(f.sent[0].text.split('\n').length,1);assert.doesNotMatch(f.sent[0].text,/待核\s*\d|eligible=|缺派\s*\d/);h.dispose();
 });
 
 test('错误锚点、范围和授权时间不能恢复',async()=>{

@@ -24,7 +24,7 @@ async function boot(t){
 test('接手指令从空台账进入，普通 stop 留下可复查断点，重载后无需重复授权',async t=>{
  const f=await boot(t);await f.begin();const p=await f.prompt();assert.match(p,/ToolSearch/);assert.match(p,/plugin--alma-flow--work/);
  await f.stop();assert(f.notes.length>0);const b=await f.work('board');assert.equal(b.plans.length,1);assert(!b.continuity.canClose);assert(b.entry?.interrupted);
- await f.reload();assert((await f.work('board')).entry?.interrupted);assert.match(await f.prompt(),/断点/);
+ await f.reload();assert((await f.work('board')).entry?.interrupted);assert.match(await f.prompt(),/查 board，按 board 处理；无未完成事项即可收尾/);
  assert(!f.disk().includes(goal));
 });
 test('新线程并发未标记角色经同一计划绑定，回执提示下一步，只有真实实例待核',async t=>{
@@ -94,7 +94,7 @@ test('复用实例必须用宿主本轮启动窗口与终态快照交叉核对�
 test('三项开发首轮：先读再写时不得绕开统筹，真实成功回执后解锁',async t=>{
  const f=await boot(t);await f.begin('接手当前项目，完成三个小型开发任务并逐项测试交付。');
  const inspect={command:'not-run',description:'inspect'};assert(!(await f.before('Bash',inspect)).cancel);
- const hint=(await f.after('Bash',inspect,{exitCode:0})).result.flow;assert.match(hint.next,/project-manager/);
+ const hint=(await f.after('Bash',inspect,{exitCode:0})).result.flow;assert.match(hint.next,/查 board，按 board 处理；无未完成事项即可收尾/);
  for(const name of ['a.test','b.test','c.test','a','b','c'])assert((await f.before('Write',{file_path:name})).cancel);
  assert.equal((await f.work('board')).dispatchIssue.code,'intake_required');await f.reload();
  assert((await f.before('Edit',{path:'one'})).cancel);assert(!(await f.before('Read',{file_path:'one'})).cancel);

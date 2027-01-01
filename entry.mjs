@@ -6,13 +6,12 @@ const main=c=>typeof c?.threadId==='string'&&!!c.threadId.trim()&&c.threadId!=='
 const hash=s=>createHash('sha256').update(s).digest('hex').slice(0,16);
 const scope=(a,b)=>a.project===b.project&&a.goal===b.goal;
 const key=id=>'entry:'+id;
-const guide='立即用 ToolSearch 查找 plugin--alma-flow--work 并调用 board。对已经自动登记的任务沿用原目标与编号，优先按 reviewQueue 取原件。任何步骤 done 前用 depends 或 route 绑定后继或登记限时阻塞，只有获准终点可列 terminalIds。就绪立即并发派出，缺失时只对账不重放；独立项在同轮并行派发，完成后 close。不要等待用户再次催促。';
+const guide='查 board，按 board 处理；无未完成事项即可收尾。';
 const automatic=s=>s.plans?.find(p=>p.automatic&&!p.closed);
 const active=i=>!['DONE','CANCELLED'].includes(i.status)||i.needsCheck||i.holdsResource;
 const manual=s=>s.plans?.some(p=>!p.automatic&&!p.closed)||s.items.some(i=>active(i)&&!s.plans?.some(p=>p.automatic&&!p.closed&&scope(p,i)));
 const blocked=s=>s.items.some(i=>['PAUSED','UNKNOWN'].includes(i.status)||i.needsCheck);
 const continuation='核对原件，登记并行后继，全部验收后收口';
-const intakeGuide='写入前先派 project-manager，统筹返回后按独立项并发派出 developer。';
 const messageText=raw=>typeof raw==='string'?raw.split(/\[Message sent-at:[^\]]+\]/).at(-1).trim():'';
 const multi=raw=>{
   const t=messageText(raw);
@@ -155,8 +154,7 @@ export function createEntry({store,ledger,control,stopped,context}){
     const r=await read(id);if(!r||r.paused||skipped.has(id))return;
     if(!r.pending&&!s.plans?.some(p=>!p.closed)&&!s.items.some(active)&&!s.jobs?.length)return;
     const open=automatic(s);
-    const awaiting=r.intakeGuard&&open&&!s.items.some(i=>scope(open,i)&&i.version===open.version&&intakeComplete(i));
-    return {interrupted:!!r.interrupted,at:r.at??null,automatic:!!open,next:(awaiting?intakeGuide:'')+guide};
+    return {interrupted:!!r.interrupted,at:r.at??null,automatic:!!open,next:guide};
   }
   async function feedback(event,out){
     if(!out||stopped()||!main(event.context)||!['Bash','BashOutput','Task','TaskOutput','Write','Edit'].includes(event.tool))return;

@@ -255,8 +255,8 @@ test('authorized empty ledger with a scoped complete snapshot sends one deficit 
  f.state.businessSnapshot={source:'trusted-test',revision:'rev-2',digest:'digest-2',readAt:new Date().toISOString(),project:b.project,goal:b.goal,version:b.version,complete:true,total:1,ready:[{...b,id:'business-42'}]};
  await h.tick();await h.tick();
  assert.equal(f.sent.length,1);
- assert.match(f.sent[0].text,/business-42/);
- assert.match(f.sent[0].text,/eligible=1/);
+ assert.match(f.sent[0].text,/查 board，按 board 处理；无未完成事项即可收尾/);
+ assert.doesNotMatch(f.sent[0].text,/business-42|eligible=/);
  h.dispose();
 });
 test('unfulfilled business work is retried on a later turn even with unchanged progress',async()=>{
@@ -283,7 +283,7 @@ test('one missing shell wakes an idle owner, then remains pending without duplic
  const f=fixture(),h=f.launch();await f.begin(h);f.end();
  Object.assign(f.item,{origin:'auto',role:'main',status:'RUNNING',attempt:'a',instance:owner,attempts:[{attempt:'a',instance:owner,version:b.version,trustedBinding:true}]});
  f.state.next=[];f.state.jobs=[{...b,id:f.item.id,attempt:'a',bashId:'missing-shell',status:'unknown'}];
- await h.tick();assert.equal(f.sent.length,1);assert.match(f.sent[0].text,/missing-shell/);
+ await h.tick();assert.equal(f.sent.length,1);assert.match(f.sent[0].text,/查 board/);assert.doesNotMatch(f.sent[0].text,/missing-shell/);
  f.end('response2','已汇报');await h.tick();assert.equal(f.sent.length,1);
  f.state.jobs[0].status='failed';await h.tick();assert.equal(f.sent.length,2);h.dispose();
 });
