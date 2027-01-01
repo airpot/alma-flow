@@ -25,6 +25,23 @@ async function setup(t) {
   const before=async (e=task)=>{const out={};await hooks['tool.willExecute'](e,out);return out};
   return {plugin,call,hooks,tools,task,attempt,ui,before};
 }
+test('board and status default responses are compact while full retains history',async t=>{
+  const {call}=await setup(t);
+  for(let i=0;i<11;i++) assert((await call('add',{id:`item-${i}`,role:'developer',stage:'implementation',next:'inspect',authorization:'fixture',binding:{root:'D:/test'}})).ok);
+  const scope={id:undefined};
+  const board=await call('board',scope), fullBoard=await call('board',{...scope,detail:'full'});
+  const status=await call('status',scope), fullStatus=await call('status',{...scope,detail:'full'});
+  console.log('response bytes',JSON.stringify({board:Buffer.byteLength(JSON.stringify(board)),fullBoard:Buffer.byteLength(JSON.stringify(fullBoard)),status:Buffer.byteLength(JSON.stringify(status)),fullStatus:Buffer.byteLength(JSON.stringify(fullStatus))}));
+  assert.equal(board.rows.length,12);
+  assert.deepEqual(board.rows.map(({id,status,kind,diagnostic})=>({id,status,kind,diagnostic})),fullBoard.rows.map(({id,status,kind,diagnostic})=>({id,status,kind,diagnostic})));
+  assert.deepEqual(status.next,fullStatus.next);
+  assert.ok(fullBoard.items.some(i=>i.attempts.length));
+  assert.ok(board.rows.every(row=>!('attempts' in row)&&!('binding' in row)));
+  assert.ok(status.items.every(item=>!('attempts' in item)&&!('binding' in item)));
+  assert.ok(fullStatus.items.some(i=>i.attempts.length));
+  assert.ok(Buffer.byteLength(JSON.stringify(board))<Buffer.byteLength(JSON.stringify(fullBoard))*0.7);
+  assert.ok(Buffer.byteLength(JSON.stringify(status))<Buffer.byteLength(JSON.stringify(fullStatus))*0.7);
+});
 test('V01/V03 认领仅允许同角色同线程派一次，普通任务不受影响',async t=>{
   const {before,task,hooks,call}=await setup(t);
   assert.notEqual((await before({...task,args:{prompt:'plain'}})).cancel,true);
@@ -43,7 +60,7 @@ test('V05/V14 暂停后阻止派出，旧句柄及迟到事件不能再写',asyn
 test('V10/V13 只向绑定工具返回任务，广播界面不含任务与计数，登记时间不可冒充实际起止',async t=>{
   const {call,task,before,hooks,ui}=await setup(t);await before();
   await hooks['tool.didExecute']({...task,result:{taskId:'i',status:'completed',createdAt:'2024-02-01T00:00:00Z',updatedAt:'2024-02-01T00:00:01Z'}});
-  const data=await call('board');assert(data.ok);assert.equal(data.rows[0].actualStart,null);assert.equal(data.rows[0].actualEnd,null);
+  const data=await call('board',{detail:'full'});assert(data.ok);assert.equal(data.rows[0].actualStart,null);assert.equal(data.rows[0].actualEnd,null);
   assert.equal(data.rows[0].kind,'check');assert.equal(data.rows[0].next,'PRIVATE-NEXT');
   assert(ui.bar.text&&ui.panel.html);assert.doesNotMatch(JSON.stringify(ui),/PRIVATE-NEXT|owner|待核查 1/);
   assert.equal((await call('board',{},'other')).ok,false);

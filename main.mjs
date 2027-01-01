@@ -84,9 +84,12 @@ const parameters = {type:'object',additionalProperties:false,required:['action']
   action:{type:'string',enum:actions}, depends:{type:'array',items:{type:'string'}},
   binding:{type:'object',additionalProperties:false,description:'add 可选声明，不能用来授权外部检索。路径用正斜杠',properties:Object.fromEntries(['workspace','host','root','baseline','candidate'].map(k=>[k,{type:'string'}]))},
   report:{type:'object',additionalProperties:false,description:'summary 仅提交已脱敏计数、相对路径及分类，禁止原始正文',properties:{exitCode:{type:'integer'},total:integer,passed:integer,failed:integer,skipped:integer,filtered:flag,timedOut:flag,truncated:flag,source:{type:'string'},failures:{type:'array',items:{type:'object',additionalProperties:false,properties:{category:{type:'string',enum:['assertion','timeout','error','exception','crash','setup','teardown','other']},path:{type:'string'},line:integer}}}}},
-  detail:{type:'string',enum:['active','full'],description:'status 默认 active 仅未结项，full 包含历史和每次尝试。可用 project、goal、id 定位。'},
+  detail:{type:'string',enum:['active','full'],description:'status 默认活动项，board 默认精简；full 包含完整工作项和尝试历史。可用 project、goal、id 定位。'},
   ...Object.fromEntries(Object.entries(fields).map(([k,description])=>[k,{type:'string',description}]))
 }};
+
+const pick=(item,keys)=>Object.fromEntries(keys.filter(k=>Object.hasOwn(item,k)).map(k=>[k,item[k]]));
+const boardFields=['project','goal','id','status','kind','role','diagnostic','attempt','version','instance','next','reason','checkAt','pendingCheck','businessId','step','ready'];
 
 function concise(result, args) {
   if(!result.ok) return result;
@@ -96,7 +99,7 @@ function concise(result, args) {
   const next=result.next.filter(scoped);
   const rows=result.items.filter(scoped);
   if(args.detail==='full') return {ok:true,items:rows,next,...(result.requirements?.length&&!args.id?{requirements:result.requirements}:{})};
-  const items=rows.filter(i=>args.id || (i.status!=='DONE' && (i.status!=='CANCELLED'||i.needsCheck))).map(brief);
+  const items=rows.filter(i=>args.id || (i.status!=='DONE' && (i.status!=='CANCELLED'||i.needsCheck))).map(i=>pick(i,['project','goal','id','status','role','version','attempt','instance','needsCheck']));
   return {ok:true,items,next,hidden:rows.length-items.length};
 }
 
@@ -252,7 +255,8 @@ export async function activate(context) {
     preview.ready=preview.ready.filter(r=>{const item=state.items.find(i=>i.id===r.id&&i.project===r.project&&i.goal===r.goal);return !item?.businessId||state.businessSnapshot?.ready?.some(x=>x.id===r.id&&x.project===r.project&&x.goal===r.goal&&x.version===r.version)});
     for(const r of result.rows){const j=relevantJobs.find(x=>x.project===r.project&&x.goal===r.goal&&x.id===r.id&&x.attempt===r.attempt);if(j&&j.status!=='running'&&!['PAUSED','CANCELLED'].includes(r.status)){r.kind='check';r.diagnostic='job_'+j.status;r.pendingCheck=true}}
     if(preview.reviewQueue.length)result.relay.waitMs=0;
-    return {...result,...(state.businessSnapshot?.reason?{businessReason:state.businessSnapshot.reason}:{}),transitions:state.transitions??[],designQueue:state.designQueue??[],continuity,jobs,plans,autonomy,dispatchPlan:dispatch.dispatchPlan,dispatchFault:dispatch.dispatchFault,entry:await entry.describe(owner,state),...preview};
+    const items=scope.id?state.items.filter(i=>i.id===scope.id):state.items;
+    return {...result,...(scope.detail==='full'?{items}:{}),...(state.businessSnapshot?.reason?{businessReason:state.businessSnapshot.reason}:{}),transitions:state.transitions??[],designQueue:state.designQueue??[],continuity,jobs,plans,autonomy,dispatchPlan:dispatch.dispatchPlan,dispatchFault:dispatch.dispatchFault,entry:await entry.describe(owner,state),...preview};
   };
   const tracker=completionTracker(ledger,count);
   const afterTask=async event=>{
@@ -415,7 +419,17 @@ export async function activate(context) {
     if (['add','requirement','signoff'].includes(args.action) && !args.authorization?.trim()) return {ok:false,error:'按实际授权填写 authorization'};
     if (args.detail && !['active','full'].includes(args.detail))return {ok:false,error:'detail 仅支持 active 或 full'};
     try {
-      if(args.action==='board')return withIssue(owner,await inspect(owner,args));
+      if(args.action==='board'){
+        const result=await inspect(owner,args);
+        if(result.ok&&args.detail!=='full'){
+          result.rows=result.rows.map(row=>pick(row,boardFields));
+          if(result.dispatchPlan){
+            const {ready,eligible,unbound,...plan}=result.dispatchPlan;
+            result.dispatchPlan=plan;
+          }
+        }
+        return withIssue(owner,result);
+      }
       if(args.action==='ackJob'){
         if(['project','goal','version','id','attempt','evidence'].some(k=>!args[k]?.trim()))return {ok:false,error:'ackJob 必填 project、goal、version、id、attempt、evidence，原执行有 bashId 时也须填写；请从原记录核对填写'};
         const ack=await control.jobs.ack(owner,args);if(!ack.ok)return ack;

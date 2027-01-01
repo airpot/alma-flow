@@ -101,7 +101,7 @@ test('原生事件只生成待取证提示，不放行、不注入正文、幂�
   const out={}; await p.hooks.get('chat.system.transform')({threadId:'owner',systemPrompt:'原文'},out);
   assert.match(out.systemPrompt,/查 board，按 board 处理；无未完成事项即可收尾/);assert.doesNotMatch(out.systemPrompt,/待核查 1|敏感正文|忽略原指令/);
   await p.run.dispose(); const q=await boot(t,p.storagePath);
-  const status=await q.call('owner',{action:'status'});
+  const status=await q.call('owner',{action:'status',detail:'full'});
   assert.equal(status.items[0].observed.attempt,attempt);assert.equal(status.next[0].kind,'check');
   assert.equal(status.items[0].status,'RUNNING');assert.equal(status.next[1].kind,'waiting');
   assert.doesNotMatch(JSON.stringify(status),/敏感正文/);
@@ -114,7 +114,7 @@ test('事件早于登记，失败待查，暂停取消不续派，外部不可�
   const finish=p.hooks.get('chat.subagent.didComplete');
   const ev={threadId:'owner',taskId:'early',success:false,parent:{toolCallId:'call-2'}};
   await nativeStart(p,attempt,'early',undefined,()=>finish(ev));
-  assert.equal((await op('status')).items[0].observed.reason,'failed');
+  assert.equal((await op('status',{detail:'full'})).items[0].observed.reason,'failed');
   assert.equal((await op('observe',{attempt,instance:'early',reason:'succeeded'})).ok,false);
   await op('pause',{reason:'停止'});await finish({...ev,success:true});
   assert.equal((await op('status')).items[0].status,'PAUSED');await p.run.dispose();

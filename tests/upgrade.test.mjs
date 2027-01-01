@@ -37,7 +37,7 @@ test('multi-stage operations require the matching native receipt and every decla
  await f.after('Bash',args,{bash_id:'job',background:true});const ev={...k,bashId:'job',stage:'push',evidence:'branch/123'};
  for(const bad of [{stage:'pr'},{attempt:'old'},{version:'old'},{bashId:'other'},{evidence:'https://invalid/private?access=secret'}])assert(!(await f.call('phase',{...ev,...bad})).ok);
  assert(!(await f.call('phase',ev,'another')).ok);await f.ok('phase',ev);await f.reload();
- assert.equal((await f.ok('board')).rows[0].phases[0].state,'verified');
+ assert.equal((await f.ok('board',{detail:'full'})).rows[0].phases[0].state,'verified');
  await f.after('BashOutput',{bash_id:'job'},{bash_id:'job',running:false,exitCode:0});await f.ok('ackJob',{...k,bashId:'job',evidence:'rc0'});
  assert(!(await f.call('done',{...k,evidence:'not yet'})).ok);await f.ok('phase',{...ev,stage:'pr',evidence:'pr/001'});
  assert(!(await f.call('phase',{...ev,stage:'merge',evidence:'pr/001'})).ok);await f.ok('phase',{...ev,stage:'merge',evidence:'head/def'});
