@@ -107,3 +107,11 @@ test('existing grants continue beyond the former eight-turn cap', async()=>{
   for(let i=1;i<=10;i++){f.change({action:'send',turn:'t'+i,progress:'p'+i});await a.tick('owner')}
   const next=await a.status('owner'); assert.equal(next.used,10); assert.equal(next.reason,null); assert.equal(f.calls.length,10);
 });
+
+test('unconfirmed delivery continues inspection without retrying its turn',async()=>{
+ const f=fixture();let inspections=0;
+ const a=createAutonomy({...f.options,inspect:async()=>{inspections++;return {action:'send',turn:'t1',progress:'p1'}},send:async()=>({status:'UNKNOWN'})});
+ await a.grant('owner',f.input);await a.tick('owner');const before=inspections;
+ await a.tick('owner');assert.ok(inspections>before);
+ assert.equal((await a.status('owner')).pending,'t1');assert.equal((await a.status('owner')).used,1);
+});

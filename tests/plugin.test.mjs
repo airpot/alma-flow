@@ -35,6 +35,15 @@ test('work trigger uses only its host-bound main thread',async t=>{
  assert.equal((await p.call('owner',{action:'trigger'},'subagent:child')).ok,false);
  await p.run.dispose();
 });
+test('pausing one work item does not revoke the goal grant',async t=>{
+ const p=await boot(t);const {diskStore}=await import('../main.mjs');const {createAutonomy}=await import('../autonomy.mjs');
+ const engine=createAutonomy({store:diskStore(p.storagePath),inspect:async()=>({action:'wait'}),send:async()=>true});
+ await engine.grant('owner',{project:'p',goal:'g',version:'v',workspace:'w',model:'m',origin:'u',trial:true});
+ const item={project:'p',goal:'g',id:'A',stage:'review',role:'qa-delivery',version:'v',next:'复验',authorization:'测试'};
+ assert.equal((await p.call('owner',{...item,action:'add'})).ok,true);
+ const paused=await p.call('owner',{project:'p',goal:'g',version:'v',id:'A',action:'pause',reason:'暂停此项'});assert.ok(paused.ok,JSON.stringify(paused));
+ assert.equal((await engine.status('owner')).reason,null);await p.run.dispose();
+});
 test('规则稳定追加，保留原文，卸载后清除所有注册',async t=>{
   const {hooks,tools,run,commands}=await boot(t);
   const transform=hooks.get('chat.system.transform');

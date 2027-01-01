@@ -74,7 +74,8 @@ export function createHandoff({store,control,storagePath,policy,api=local,now=()
   if(disposed)return stop;
   const policy=await config();if(!policy)return stop;
   const run=await api(pathFor(owner)+'/run-status');
-  if(['stopped','error'].includes(run?.state)||run?.activity?.goalRunning)return stop;
+  if(run?.state==='stopped')return stop;
+  if(run?.state==='error'||run?.activity?.goalRunning)return wait;
   const t=await api(pathFor(owner));if(!allowedThread(t,owner)||t.model!==g.model||workspace(t)!==g.workspace)return stop;
   const rows=history(t),idx=rows.findIndex(m=>m.id===g.origin),last=rows.at(-1);
   const existing=g.existing&&existingMatch(policy,t,rows,g);
@@ -82,7 +83,9 @@ export function createHandoff({store,control,storagePath,policy,api=local,now=()
   let s=await control.inspect(owner,{project:g.project,goal:g.goal});
   if(g.pool&&s?.plans?.some(p=>scope(p,g)&&p.closed))return wait;
   const plans=s?.plans?.filter(p=>p.project===g.project&&p.goal===g.goal&&!p.closed)??[],plan=plans[0];
-  if(!s?.ok||plans.length!==1||s.items.some(i=>i.status==='PAUSED'))return stop;
+  if(!s?.ok)return wait;
+  if(plans.length!==1)return stop;
+  if(s.items.length&&s.items.every(i=>i.status==='PAUSED'))return stop;
   // The main turn registers children, updates the plan, then verifies intake in separate transactions.
   // Do not consume or revoke a grant on a transient mismatch. Never send or accept evidence here.
   const aligned=state=>state.items.every(i=>scope(i,plan)||verifiedIntake(plan,i))&&
@@ -94,16 +97,17 @@ export function createHandoff({store,control,storagePath,policy,api=local,now=()
   if(!aligned(s))return editingIntake(s)?wait:stop;
   const entry=await store.get('entry:'+owner,null),active=await engine.status(owner);
   if(entry?.paused||entry?.project&&entry.project!==g.project||entry?.goal&&entry.goal!==g.goal||!active||active.reason||active.origin!==g.origin)return stop;
-  const reviewKey=JSON.stringify([g.origin,g.project,g.goal,g.version,g.authorizedAt,last?.id,last?.updatedAt,run.activity?.backgroundShells,run.activity?.backgroundTasks,Math.floor(now()/60000)]);
+  const reviewKey=JSON.stringify([g.origin,g.project,g.goal,g.version,g.authorizedAt,last?.id,last?.updatedAt,run.activity?.backgroundShells,run.activity?.backgroundTasks,Math.floor(now()/60000),!!g.pending]);
   if(typeof onReview==='function'&&reviewed.get(owner)!==reviewKey){
-   await onReview(owner,t,run,{...active});reviewed.set(owner,reviewKey);
+   await onReview(owner,t,run,{...active},{recoveryOnly:!!g.pending});reviewed.set(owner,reviewKey);
    s=await control.inspect(owner,{project:g.project,goal:g.goal});
-   if(!s?.ok||s.items.some(i=>i.status==='PAUSED'))return stop;
+   if(!s?.ok)return wait;
+   if(s.items.length&&s.items.every(i=>i.status==='PAUSED'))return stop;
    if(!s.plans.some(p=>!p.closed&&scope(p,plan))||!aligned(s))return editingIntake(s)?wait:stop;
   }
-  const previous=(await store.get('review:'+owner,{}))[JSON.stringify([g.project,g.goal])];
+  const reviews=await store.get('review:'+owner,{}),previous=reviews[JSON.stringify([g.project,g.goal,g.version])]??reviews[JSON.stringify([g.project,g.goal])];
   const decision=await schedule(s,{now:now(),run,grant:{...g,owner},previous});
-  if(decision?.action==='stop')return stop;
+  if(decision?.action==='stop')return ['closed','grant_inactive'].includes(decision.reason)?stop:wait;
   if(decision?.action!=='send'||typeof decision.progress!=='string'||!decision.progress||typeof decision.reason!=='string'||!decision.reason)return wait;
   const background=typeof schedule==='function'&&backgroundOnly(run,owner);
   if(!idle(run,owner)&&!background||t.isGenerating)return wait;
@@ -111,13 +115,12 @@ export function createHandoff({store,control,storagePath,policy,api=local,now=()
   if(plan.requiresApproval===true||run?.activity?.awaitingApproval===true)return wait;
   const ended=Date.parse(last.updatedAt||last.createdAt);if(!Number.isFinite(ended)||now()-ended<8000)return wait;
   const candidates=s.items.filter(i=>!['DONE','CANCELLED','BLOCKED','PAUSED','UNKNOWN'].includes(i.status)&&!i.needsCheck);
-  if(s.items.some(i=>i.status==='PAUSED'))return stop;
   const actionable=s.transitions?.some(r=>r.kind==='required'||r.kind==='due'||r.kind==='blocked'&&Date.parse(r.checkAt)<=now())||s.next.some(n=>candidates.some(i=>i.id===n.id)&&['check','ready'].includes(n.kind))||
     candidates.some(i=>i.observed||i.status==='CLAIMED'||i.status==='DISPATCHED'||i.status==='RUNNING')||s.jobs?.some(j=>j.status!=='running')||decision.dispatchPlan?.unfulfilled?.length>0||decision.reviewQueue?.length>0||decision.reason==='continuation_gap';
   if(!actionable&&!s.items.every(i=>i.status==='DONE'))return candidates.length?wait:stop;
   const runs=await api('subagents');if(!Array.isArray(runs?.subagents)||!background&&runs.subagents.some(x=>x.parentThreadId===owner&&['created','resumed','running'].includes(x.state)))return wait;
   const progress=decision.progress;
-  if(g.progress===progress)return wait;
+  if(g.progress===progress&&(!decision.dispatchPlan?.unfulfilled?.length||!Number.isFinite(g.acceptedAt)||now()-g.acceptedAt<60000))return wait;
   return {action:'send',turn:last.id,progress};
  }
  // Unavailable reads before reserving a turn are safe to retry. A send is never retried.

@@ -30,7 +30,7 @@ export function createAutonomy({store, inspect, send, recover, now = Date.now} =
   const release = (a,g) => {
     const at=a.turns.lastIndexOf(g.pending); if(at>=0)a.turns.splice(at,1);
     g.used=Math.max(0,g.used-1); g.progress=g.pendingPreviousProgress??null;
-    g.pending=null; delete g.pendingPhase; delete g.pendingToken; delete g.pendingPreviousProgress; delete g.pendingRequestId;
+    g.pending=null; delete g.pendingPhase; delete g.pendingToken; delete g.pendingPreviousProgress; delete g.pendingRequestId; delete g.pendingFault;
   };
   async function process(owner) {
     let ref;
@@ -49,10 +49,16 @@ export function createAutonomy({store, inspect, send, recover, now = Date.now} =
           const a=account(state,owner),g=a?.grants[ref.index];
           if(!g || g.pending!==ref.grant.pending || g.pendingToken!==ref.grant.pendingToken) return;
           if(result?.status==='NOT_SENT') release(a,g);
-          else if(result?.status==='ACCEPTED') {g.pending=null;delete g.pendingPhase;delete g.pendingToken;delete g.pendingPreviousProgress;delete g.pendingRequestId;}
-          else return; // An unresolved recovery must not invalidate a live sender's preflight.
+          else if(result?.status==='ACCEPTED') {g.acceptedAt=now();g.pending=null;delete g.pendingPhase;delete g.pendingToken;delete g.pendingPreviousProgress;delete g.pendingRequestId;delete g.pendingFault;}
+          else {
+            if(g.pendingPhase==='unknown'&&(!g.pendingFault||now()>=g.pendingFault.nextCheckAt)){
+              g.pendingFault={reason:'delivery_unconfirmed',firstFoundAt:g.pendingFault?.firstFoundAt??now(),nextCheckAt:now()+60000};await save();
+            }
+            return;
+          }
           await save();
         });
+        if(result?.status!=='NOT_SENT'&&result?.status!=='ACCEPTED'&&ref.grant.pendingPhase==='unknown')await inspect(owner,ref.grant);
         return;
       }
       const snapshot=await inspect(owner,ref.grant);
@@ -85,7 +91,7 @@ export function createAutonomy({store, inspect, send, recover, now = Date.now} =
         const a=account(state,owner),g=a?.grants[ref.index];
         if(!g||g.pendingToken!==token)return;
         if(result?.status==='NOT_SENT') release(a,g);
-        else if(result===true||result?.status==='ACCEPTED'){g.pending=null;delete g.pendingPhase;delete g.pendingToken;delete g.pendingPreviousProgress;delete g.pendingRequestId;}
+        else if(result===true||result?.status==='ACCEPTED'){g.acceptedAt=now();g.pending=null;delete g.pendingPhase;delete g.pendingToken;delete g.pendingPreviousProgress;delete g.pendingRequestId;delete g.pendingFault;}
         else if(result?.status==='FAILED'&&result.sent===true){g.pending=null;delete g.pendingPhase;delete g.pendingToken;delete g.pendingPreviousProgress;delete g.pendingRequestId;if(!g.reason)g.reason='send_failed';}
         else {g.pendingPhase='unknown';if(result?.requestId)g.pendingRequestId=result.requestId;}
         await save();

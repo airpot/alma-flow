@@ -8,9 +8,10 @@ const promise=text=>typeof text==='string'&&/(?:我|稍后|下一步|随后|之�
 
 export function createReview({store,ledger,control,stopped,planTriage=defaultPlanTriage}){
   const syncing=new Map();
-  async function sync(owner,thread,run,grant){
+  async function sync(owner,thread,run,grant,{recoveryOnly=false}={}){
     if(stopped()||thread?.id!==owner||run?.id!==owner||!grant?.project||!grant.goal||grant.reason)return;
-    if(syncing.has(owner))return syncing.get(owner);
+    const identity=JSON.stringify([owner,grant.project,grant.goal,grant.version,recoveryOnly]);
+    if(syncing.has(identity))return syncing.get(identity);
     const job=(async()=>{
       const runs=await control.listRuns().catch(()=>null);
       if(stopped())return;
@@ -18,12 +19,12 @@ export function createReview({store,ledger,control,stopped,planTriage=defaultPla
       const scopedLedger=(id,x)=>ledger(id,{...x,...scope});
       const jobs={...control.jobs,list:async id=>(await control.jobs.list(id)).filter(j=>inScope(j,scope)&&j.version===grant.version)};
       const result=await reconcileReceipts({owner,thread,runs,ledger:scopedLedger,jobs,version:grant.version});
-      if(typeof control.jobs.watchdog==='function'){
+      if(!recoveryOnly&&typeof control.jobs.watchdog==='function'){
         const probeShell=control.probeShell??await control.workspaceProbe?.(owner,grant,thread);
         await control.jobs.watchdog(owner,{scope:{...scope,version:grant.version},run,runs,probeShell,readRemote:control.readRemote,now:Date.now()});
       }
       let s=await control.inspect(owner,scope);if(!s.ok||stopped())return;
-      if(grant.version){
+      if(!recoveryOnly&&grant.version){
         const steps=await planTriage(s.businessSnapshot,s);
         if(Array.isArray(steps)&&control.followUp)steps.push(...await control.followUp(owner,s));
         if(Array.isArray(steps)&&steps.length&&!stopped()){
@@ -32,18 +33,18 @@ export function createReview({store,ledger,control,stopped,planTriage=defaultPla
         }
       }
       const mismatch=s.jobs.filter(j=>j.status==='running').length>run.activity?.backgroundShells;
-      await save(owner,s,undefined,{...scope,mismatch,checkedAt:Date.now()});
+      await save(owner,s,undefined,{...scope,version:grant.version,mismatch,checkedAt:Date.now()});
       return result;
     })();
-    syncing.set(owner,job);
-    try{return await job}finally{syncing.delete(owner)}
+    syncing.set(identity,job);
+    try{return await job}finally{syncing.delete(identity)}
   }
   async function save(owner,s,content,host){
     const now=Date.now(),report=schedule(s,{now});
     await store.exclusive(async()=>{
       if(stopped())return;
       const bucket=await store.get(key(owner),{});
-      const primary=host??s.items[0],identity=JSON.stringify([primary.project,primary.goal]);
+      const primary=host??s.items[0],identity=JSON.stringify(primary.version?[primary.project,primary.goal,primary.version]:[primary.project,primary.goal]);
       const old=bucket[identity]??{},same=old.progress===report.progress;
       const r={progress:report.progress,at:same?old.at:now,reviewer:'main',nextCheckAt:report.nextCheckAt,
         promised:content===undefined?!!(same&&old.promised):promise(content),
@@ -51,7 +52,7 @@ export function createReview({store,ledger,control,stopped,planTriage=defaultPla
         ...(host??(same?{project:old.project,goal:old.goal,mismatch:old.mismatch,checkedAt:old.checkedAt}:{}))};
       if(!r.nextCheckAt&&s.plans.some(p=>!p.closed))r.nextCheckAt=new Date(now+60000).toISOString();
       if(content===undefined&&same&&old.nextCheckAt&&Date.parse(old.nextCheckAt)>now)r.nextCheckAt=old.nextCheckAt;
-      bucket[identity]={...r,project:primary.project,goal:primary.goal};
+      bucket[identity]={...r,project:primary.project,goal:primary.goal,...(primary.version?{version:primary.version}:{})};
       await store.set(key(owner),bucket);
     });
   }
@@ -66,7 +67,7 @@ export function createReview({store,ledger,control,stopped,planTriage=defaultPla
     }
   }
   async function project(owner,state,grant,scope={}){
-    const records=Object.values(await store.get(key(owner),{})).filter(r=>inScope(r,{project:scope.project,goal:scope.goal})&&state.next.some(n=>inScope(n,r)));
+    const records=Object.values(await store.get(key(owner),{})).filter(r=>(!grant?.version||!r.version||r.version===grant.version)&&inScope(r,{project:scope.project,goal:scope.goal})&&state.next.some(n=>inScope(n,r)));
     const prev=records.sort((a,b)=>(b.checkedAt??b.at)-(a.checkedAt??a.at))[0];
     const result=schedule(state,{previous:records.length===1?prev:undefined,grant});
     const diagnostics=new Set(result.diagnostics);

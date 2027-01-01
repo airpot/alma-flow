@@ -14,6 +14,23 @@ test('periodic review invokes the jobs watchdog with trusted host observations',
  assert.equal(calls[0][1].run,run);assert.equal(calls[0][1].runs,runs);assert.equal(calls[0][1].probeShell,probeShell);assert.equal(calls[0][1].readRemote,readRemote);assert.equal(typeof calls[0][1].now,'number');
 });
 
+test('overlapping reviews check each goal and version independently',async()=>{
+ let release;const gate=new Promise(r=>{release=r}),checked=[];let reads=0;
+ const state={ok:true,items:[],jobs:[],next:[],plans:[],requirements:[],transitions:[]};
+ const data=new Map(),store={get:async(k,d)=>data.get(k)??d,set:async(k,v)=>data.set(k,v),exclusive:async f=>f()};
+ const control={listRuns:async()=>{if(++reads===1)await gate;return []},inspect:async(_owner,scope)=>{checked.push(scope.goal);return state},jobs:{list:async()=>[]}};
+ const review=createReview({store,ledger:async()=>state,control,stopped:()=>false,planTriage:()=>[]});
+ const thread={id:'owner',metadata:{activePath:[]},messages:[]},run={id:'owner',activity:{backgroundShells:0}};
+ const a=review.sync('owner',thread,run,{project:'p',goal:'a',version:'v1'});
+ const b=review.sync('owner',thread,run,{project:'p',goal:'b',version:'v1'});
+ const c=review.sync('owner',thread,run,{project:'p',goal:'a',version:'v2'});
+ release();await Promise.all([a,b,c]);
+ assert.deepEqual(checked.sort(),['a','a','b']);
+ const records=data.get('review:owner');
+ assert.ok(records[JSON.stringify(['p','a','v1'])]);
+ assert.ok(records[JSON.stringify(['p','a','v2'])]);
+});
+
 
 test('fallback board read uses the one open plan and its authorized owner',async t=>{
  const {mkdtempSync,writeFileSync,rmSync}=await import('node:fs');const {tmpdir}=await import('node:os');const {join}=await import('node:path');

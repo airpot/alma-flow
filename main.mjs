@@ -430,7 +430,7 @@ export async function activate(context) {
       if(guard&&!guard.startResult)return guard;
       let result=guard?.startResult??await (args.action==='add'?entry.explicit(owner,args):ledger(owner,args));
       if(!result.ok)return withIssue(owner,result);
-      if(['pause','cancel'].includes(args.action))await handoff.revoke(owner);
+      if(args.action==='cancel')await handoff.revoke(owner);
       if(args.action==='plan'||args.action==='close')return {...result,continuity:(await inspect(owner,args)).continuity};
       if(args.action==='requirement'||args.action==='signoff')return result;
       if(result.ok)desktop.after(owner,args);
