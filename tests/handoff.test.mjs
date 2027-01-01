@@ -30,7 +30,7 @@ test('trigger respects pause and closure without granting or sending',async()=>{
   const f=fixture(),h=f.launch();await f.begin(h);f.end();
   if(kind==='paused')f.item.status='PAUSED';if(kind==='closed')f.state.plans[0].closed=true;if(kind==='revoked')await h.revoke(owner);
   const before=await h.status(owner),result=await h.trigger(owner),after=await h.status(owner);
-  assert.equal(f.sent.length,0,kind);assert.equal(result.status,'blocked',kind);assert.equal(typeof result.reason,'string');
+  assert.equal(f.sent.length,0,kind);assert.equal(result.status,kind==='paused'?'waiting':'blocked',kind);assert.equal(typeof result.reason,'string');
   for(const key of ['origin','project','goal','version'])assert.equal(after[key],before[key]);h.dispose();
  }
 });
@@ -54,6 +54,11 @@ test('a paused item does not block an independent ready item',async()=>{
  const f=fixture(),h=f.launch();await f.begin(h);f.end();
  f.state.items.push({...b,id:'paused',role:'developer',status:'PAUSED'});
  await h.tick();assert.equal(f.sent.length,1);h.dispose();
+});
+test('all paused items resume when an item becomes ready again',async()=>{
+ const f=fixture(),h=f.launch();await f.begin(h);f.end();
+ f.item.status='PAUSED';await h.tick();assert.equal(f.sent.length,0);
+ f.item.status='READY';await h.tick();assert.equal(f.sent.length,1);h.dispose();
 });
 test('策略只识别明确的新开发目标，不把问答、引用、拒绝及结项解释当授权',()=>{
  for(const t of [request,'接手开发并持续推进至交付','开发三个工具，持续推进直到全部完成'])assert(authorizedGoal(t),t);

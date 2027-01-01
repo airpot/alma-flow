@@ -85,7 +85,7 @@ export function createHandoff({store,control,storagePath,policy,api=local,now=()
   const plans=s?.plans?.filter(p=>p.project===g.project&&p.goal===g.goal&&!p.closed)??[],plan=plans[0];
   if(!s?.ok)return wait;
   if(plans.length!==1)return stop;
-  if(s.items.length&&s.items.every(i=>i.status==='PAUSED'))return stop;
+  if(s.items.length&&s.items.every(i=>i.status==='PAUSED'))return wait;
   // The main turn registers children, updates the plan, then verifies intake in separate transactions.
   // Do not consume or revoke a grant on a transient mismatch. Never send or accept evidence here.
   const aligned=state=>state.items.every(i=>scope(i,plan)||verifiedIntake(plan,i))&&
@@ -102,7 +102,7 @@ export function createHandoff({store,control,storagePath,policy,api=local,now=()
    await onReview(owner,t,run,{...active},{recoveryOnly:!!g.pending});reviewed.set(owner,reviewKey);
    s=await control.inspect(owner,{project:g.project,goal:g.goal});
    if(!s?.ok)return wait;
-   if(s.items.length&&s.items.every(i=>i.status==='PAUSED'))return stop;
+   if(s.items.length&&s.items.every(i=>i.status==='PAUSED'))return wait;
    if(!s.plans.some(p=>!p.closed&&scope(p,plan))||!aligned(s))return editingIntake(s)?wait:stop;
   }
   const reviews=await store.get('review:'+owner,{}),previous=reviews[JSON.stringify([g.project,g.goal,g.version])]??reviews[JSON.stringify([g.project,g.goal])];
