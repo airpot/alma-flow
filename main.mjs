@@ -19,7 +19,7 @@ import { makeDesktop, panelFields, panelActions } from './desktop.mjs?v=3.4.0';
 const marker = '[Alma flow v3.4]';
 const toolName = 'plugin--alma-flow--work';
 const rules = `${marker} 仅用于软件开发协作，遵守用户授权、项目规则和角色分工；讨论、审阅、文档或原型止于用户目标，小修从简。
-持续开发至交付先用 ToolSearch 查找 ${toolName} 并查 board；已有 intake 派 project-manager 盘点，沿用原目标。自动登记的任务和后台命令须核对 flow 与 board，逐项验收、回读后 close。intake_required 或写入拦截时先统筹，不绕过。自动接续不扩大授权；只有明确叫停、暂停接续、撤回授权或转入无关新目标才调用 stopContinuation。进度问询、并行投诉或关心卡住后答复并继续。
+持续开发至交付先用 ToolSearch 查找 ${toolName} 并查 board。查 board，按 board 处理；无未完成事项即可收尾。已有 intake 派 project-manager 盘点，沿用原目标。自动登记的任务和后台命令须核对 flow 与 board，逐项验收、回读后 close。intake_required 或写入拦截时先统筹，不绕过。自动接续不扩大授权；只有明确叫停、暂停接续、撤回授权或转入无关新目标才调用 stopContinuation。进度问询、并行投诉或关心卡住后答复并继续。
 主对话派单：先 add、claim，Task prompt 首行写 flow-attempt=实际认领编号并带可读原件；不同工作项用新实例，仅原工作项可 resume。真实角色用 agent_id，自执行用 main。派单前误登记用 reassign 更正后重新认领。禁止删除标记或伪造实例；身份缺失回项目台账单主控。CLAIMED 或 DISPATCHED 回执先核对角色、版本和 taskId，仅宿主可核实的已派任务可补 start。Task 被取消时查 board 或 status 的 dispatchIssue、认领编号、角色和原实例；无诊断则原因未明，不要求配对、伪造认领或盲目重派。
 授权多步开发先查 status，保留原台账；关键交接用 checkpoint，未决写入用 unknown，版本变更后核对授权再 authorize。有就绪 triage 时先认领映射项，互不依赖的同轮并行派 researcher。
 登记首项后用 plan(ids,terminalIds,authorization)列全工作，逐项 add、以 depends 关联依赖；获准终点才列 terminalIds。完成前核实原件、登记后继或用 route decision=blocked 记录 role、reason、next、checkAt、证据与授权，再 done；close 前核查清单、后继及签收。设计接实施，开发接独立验收，验收接交付或返工。缺资料、授权及共享资源只阻塞对应项。回复和等待前查 board，每次回执、失败、解锁或到期后核对 next；独立且写入范围与资源不冲突的 ready 项同轮并发派出，共享资源仅冲突动作排队，不等催促或整批完成。check 先核对原件、attempt、版本和结果；确无可并行且已有在途才简报阻塞。
@@ -67,13 +67,13 @@ export function diskStore(root) {
   };
 }
 const fields = {
-  title:'需求短标题', criteria:'可核验的简短验收条件', qaId:'同目标同版的独立验收工作项 ID', previousVersion:'修订需求时核对旧版',
-  project:'项目稳定标识，与 goal 一起提供', goal:'本次目标 ID', id:'唯一阶段工作项 ID',
-  stage:'需求、评审、设计、实施、验收或具体交付步骤', role:'责任角色 ID',
-  version:'当前需求/设计/验收/候选复合版本，revise 传新版本', next:'下一动作和回收条件',
-  resource:'本项目内互斥资源名，不替代真实仓库锁', attempt:'claim 返回的尝试标识',
-  instance:'宿主返回的任务或进程标识', evidence:'已核对的非敏感证据引用',
-  reason:'原因，reconcile 仅用 not_started/running/done/failed', checkAt:'下次检查时间 ISO 8601', authorization:'授权范围或明确恢复依据'
+  title:'需求标题', criteria:'验收条件', qaId:'同目标同版独立验收项 ID', previousVersion:'修订前版本',
+  project:'项目标识', goal:'目标 ID', id:'工作项 ID',
+  stage:'工作阶段', role:'责任角色 ID',
+  version:'需求/设计/验收/候选版本；revise 传新版本', next:'下一动作和回收条件',
+  resource:'项目内互斥资源，不替代仓库锁', attempt:'claim 返回的尝试标识',
+  instance:'宿主任务或进程标识', evidence:'已核对的非敏感证据引用',
+  reason:'原因；reconcile 用 not_started/running/done/failed', checkAt:'下次检查时间 ISO 8601', authorization:'授权范围或恢复依据'
 };
 const actions = [...panelActions,'requirement','signoff','plan','close','route','routeDesign','stages','phase','ackJob','reassign','status','board','summary','add','authorize','claim','start','checkpoint','done','wait','block','pause','resume','cancel','unknown','reconcile','revise','unlock','stopContinuation','trigger'];
 const integer={type:'integer',minimum:0}, flag={type:'boolean'};
@@ -84,7 +84,7 @@ const parameters = {type:'object',additionalProperties:false,required:['action']
   action:{type:'string',enum:actions}, depends:{type:'array',items:{type:'string'}},
   binding:{type:'object',additionalProperties:false,description:'add 可选声明，不能用来授权外部检索。路径用正斜杠',properties:Object.fromEntries(['workspace','host','root','baseline','candidate'].map(k=>[k,{type:'string'}]))},
   report:{type:'object',additionalProperties:false,description:'summary 仅提交已脱敏计数、相对路径及分类，禁止原始正文',properties:{exitCode:{type:'integer'},total:integer,passed:integer,failed:integer,skipped:integer,filtered:flag,timedOut:flag,truncated:flag,source:{type:'string'},failures:{type:'array',items:{type:'object',additionalProperties:false,properties:{category:{type:'string',enum:['assertion','timeout','error','exception','crash','setup','teardown','other']},path:{type:'string'},line:integer}}}}},
-  detail:{type:'string',enum:['active','full'],description:'status 默认活动项，board 默认精简；full 包含完整工作项和尝试历史。可用 project、goal、id 定位。'},
+  detail:{type:'string',enum:['active','full'],description:'status 默认活动项，board 默认精简；full 含历史，可按 project、goal、id 定位。'},
   ...Object.fromEntries(Object.entries(fields).map(([k,description])=>[k,{type:'string',description}]))
 }};
 
@@ -93,8 +93,7 @@ const boardFields=['project','goal','id','status','kind','role','diagnostic','at
 
 function concise(result, args) {
   if(!result.ok) return result;
-  const brief = ({attempts, ...item})=>item;
-  if(args.action!=='status') return {ok:true,item:{project:args.project,goal:args.goal,...brief(result.item)},next:result.next,...(result.duplicate?{duplicate:true}:{})};
+  if(args.action!=='status') return {ok:true,item:{project:args.project,goal:args.goal,...pick(result.item,['id','role','stage','status','version','attempt','instance','next','reason','checkAt','needsCheck'])},readyIds:(result.next??[]).filter(n=>n.kind==='ready').map(n=>n.id),...(result.duplicate?{duplicate:true}:{})};
   const scoped = x=> !args.id || x.id===args.id;
   const next=result.next.filter(scoped);
   const rows=result.items.filter(scoped);
@@ -301,10 +300,6 @@ export async function activate(context) {
       const state=await ledger(input.threadId,{action:'status'});
       if(!state.ok)throw new Error('ledger unavailable');
       reschedule(input.threadId,state);
-      const tracked=await entry.describe(input.threadId,state);
-      const grant=await handoff.status(input.threadId);
-      if(grant&&!grant.reason||tracked||state.jobs?.length||state.plans?.some(p=>!p.closed)||state.next.length)
-        out.systemPrompt+='\n查 board，按 board 处理；无未完成事项即可收尾。';
     } catch { count.errors++;out.systemPrompt+='\n任务记录读取异常，先核查原实例再决定是否派发。'; }
   };
   // Alma returns a generic cancellation error. Keep a short, thread-local explanation only.
@@ -433,14 +428,14 @@ export async function activate(context) {
       if(args.action==='ackJob'){
         if(['project','goal','version','id','attempt','evidence'].some(k=>!args[k]?.trim()))return {ok:false,error:'ackJob 必填 project、goal、version、id、attempt、evidence，原执行有 bashId 时也须填写；请从原记录核对填写'};
         const ack=await control.jobs.ack(owner,args);if(!ack.ok)return ack;
-        const pending=await inspect(owner);return {...ack,reviewQueue:pending.reviewQueue,ready:pending.ready};
+        const pending=await inspect(owner);return {...ack,readyIds:pending.ready?.map(x=>x.id)??[],checkIds:pending.reviewQueue?.map(x=>x.id)??[]};
       }
       const guard=await control.guard(owner,args);
       if(guard&&!guard.startResult)return guard;
       let result=guard?.startResult??await (args.action==='add'?entry.explicit(owner,args):ledger(owner,args));
       if(!result.ok)return withIssue(owner,result);
       if(args.action==='cancel')await handoff.revoke(owner);
-      if(args.action==='plan'||args.action==='close')return {...result,continuity:(await inspect(owner,args)).continuity};
+      if(args.action==='plan'||args.action==='close')return {ok:true,plan:pick(result.plan,['project','goal','version','closed']),readyIds:(result.next??[]).filter(n=>n.kind==='ready').map(n=>n.id)};
       if(args.action==='requirement'||args.action==='signoff')return result;
       if(result.ok)desktop.after(owner,args);
       if(result.ok && args.action==='start'){
@@ -451,7 +446,7 @@ export async function activate(context) {
       const receipt=concise(result,args);
       if(['done','reconcile','cancel','wait','block','reassign','route','routeDesign','phase','ackJob'].includes(args.action)){
         const next=await inspect(owner);
-        if(next.ok){receipt.continuity=next.continuity;receipt.jobs=next.jobs;receipt.reviewQueue=next.reviewQueue;receipt.ready=next.ready;receipt.transitions=next.transitions;}
+        if(next.ok){receipt.readyIds=next.ready.map(x=>x.id);receipt.checkIds=next.reviewQueue.map(x=>x.id);}
       }
       return receipt;
     }catch {count.errors++;return {ok:false,error:'持久化读写异常，请核实记录，勿重复派发'};}
@@ -491,7 +486,7 @@ export async function activate(context) {
     }),
     context.events.on('chat.subagent.didComplete',async event=>{if(!disposed)try{await tracker.finish(event);await desktop.onReply(event);if(isMain({threadId:event.threadId}))await handoff.trigger(event.threadId);}catch{count.errors++;}}),
     context.tools.register('work',{
-      description:'主对话台账。每一步 done 前必须有有效后继或明确终点。route 按原项及 attempt，decision=link 另给 sourceId 指向真实后继；blocked 给 role、reason、next、checkAt；terminal 给 reason，设计仅限 scope=design-only。均须 evidence 和 authorization。board 返回 reviewQueue、ready、diagnostics 和 nextCheckAt。主控分阶段命令在启动前按认领用 stages 传 ids 与 authorization，phase 带 stage、bashId、attempt、evidence 逐项核实。首项 add 后 plan 带 ids、terminalIds、authorization，close 带 evidence。主控 role=main，只能用当前线程 ID 启动。子智能体由宿主回执绑定，不能手填。reassign 带新 role、reason、authorization，已认领须附 attempt。长命令按 description 首行绑定，ackJob 必填 project、goal、version、id、attempt、evidence，原执行有 bashId 时也须填写。派单与台账查询无需面板配对。Task 被取消可查 board/status 的 dispatchIssue（本线程最近五分钟内的拒因）。portfolio 必填 project、goal、op。list 查产品清单，define 带 uid/module/title/revision/checks（同目标验收条件 id 与 label）及 authorization；scope 需已确认 ids、label、evidence；deliver 另需实际凭据。preview/import 使用 plan，真实导入须本人确认。requirement 以 project/goal/id/version、title、criteria、depends 和 authorization 登记独立需求，改版带 previousVersion。签收 signoff 另带 qaId、QA attempt、evidence 和 authorization。connect 用本人提供的窗口编号 view 配对。overview 查本线程历史。requests 查申请。project 按项目汇总。preview 只读检查 manifest；import、offer、accept 需用户本人另行确认。arm 需可信费用上限。board 返回本线程优先级、待核查及原生等待建议 relay.waitMs；status 默认活动项，detail=full 含历史；summary 仅归纳脱敏报告。变更带 project/goal/id/version。add 需 role/stage/next/authorization，按依赖顺序登记。claim 后标记派单，start 带 instance，执行回执带 attempt。checkpoint 可带 next 和短证据。done 需 evidence。wait 需 reason/next/checkAt，unknown 或 block 需 reason/next，reconcile 需 reason/evidence/next。版本变更后复核再 authorize。禁止保存密钥与正文。',
+      description:'主对话工作台账。变更一般须 project、goal、id、version；详情查 board，status 可用 detail=full。add 需 role、stage、next、authorization；claim 取得 attempt，Task 首行写 flow-attempt，main 用当前线程 start(instance)。done 须 attempt、evidence，先安排后继或终点。plan 需 ids、terminalIds、authorization；close 需 evidence。route 需 attempt、decision、evidence、authorization：link 需 sourceId，blocked 需 role、reason、next、checkAt，terminal 需 reason（设计限 scope=design-only）。wait 需 reason、next、checkAt；block/unknown 需 reason、next；reconcile 需 reason、evidence、next；reassign 需 role、reason、authorization，已认领须 attempt。stages 需 ids、authorization；phase 需 stage、bashId、attempt、evidence；ackJob 需 project、goal、version、id、attempt、evidence，有 bashId 时一并提供。requirement 需 title、criteria、depends、authorization，修订带 previousVersion；signoff 需 qaId、attempt、evidence、authorization。portfolio 需 project、goal、op；define 需 uid、module、title、revision、checks、authorization，scope 需 ids、label、evidence，deliver 需凭据。preview 只读，import、offer、accept 须本人确认；connect 用本人提供的 view；arm 需费用上限。overview、requests、project 查询；summary 仅接收脱敏报告。不得保存密钥或正文。',
       parameters,execute
     }),
     context.commands.register('health',()=>({version:'3.4.0',...count})),

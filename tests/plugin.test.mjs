@@ -123,12 +123,21 @@ test('默认回执不重复历史，按目标和任务可查原始证据及尝�
   const p=await boot(t); const {op,attempt}=await launch(p);
   await p.hooks.get('chat.subagent.didComplete')({threadId:'owner',taskId:'agent1',success:true});
   const done=await op('done',{attempt,evidence:'test-verified'});
-  assert.equal(done.items,undefined);assert.equal(done.next[0].id,'B');
+  assert.equal(done.items,undefined);assert.deepEqual(done.readyIds,['B']);
+  for(const key of ['next','continuity','ready','reviewQueue','jobs','transitions'])assert.equal(done[key],undefined,key);
   const active=await p.call('owner',{action:'status'});
   assert.deepEqual(active.items.map(x=>x.id),['B']); assert.equal(active.items[0].attempts,undefined);
   const full=await op('status',{detail:'full'});assert.equal(full.items.length,1);
   assert.equal(full.items[0].attempts[0].attempt,attempt);assert.equal(full.items[0].evidence,'test-verified');
   assert.ok(full.next.every(x=>x.id==='A'));await p.run.dispose();
+});
+
+test('写入回执只包含核心字段与就绪编号，完整状态可从 board 查询',async t=>{
+  const p=await boot(t),op=(action,more={})=>p.call('owner',{...base,action,...more});
+  const added=await op('add');assert(added.ok);assert.equal(added.item.id,'A');assert.equal(added.next,undefined);
+  const plan=await op('plan',{ids:['A'],terminalIds:['A'],authorization:'test'});assert(plan.ok);assert.equal(plan.continuity,undefined);assert.equal(plan.next,undefined);
+  const claim=await op('claim');assert(claim.item.attempt);assert.equal(claim.next,undefined);
+  assert((await op('board')).continuity);await p.run.dispose();
 });
 test('原生 Task 回执仅绑定指定认领与同角色，前台返回不代表验收通过',async t=>{
   const p=await boot(t),op=(action,more={})=>p.call('owner',{...base,action,...more});

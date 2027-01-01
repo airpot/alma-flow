@@ -47,8 +47,8 @@ test('清单缺项、未签收及裁定未交接禁止收口，依赖满足立�
   await add('build','developer',['decision']);
   const a=await claim('decision');assert((await before('Task',{agent_id:'product-leader',prompt:'no marker'})).cancel);
   await receipt('product-leader',a,'lead');const result=await ok('done',{id:'decision',attempt:a,evidence:'approved'});
-  assert(result.next.some(x=>x.id==='build'&&x.kind==='ready'));
-  assert.equal(result.continuity.canClose,false);
+  assert(result.readyIds.includes('build'));
+  assert.equal((await ok('board')).continuity.canClose,false);
   await hooks['chat.message.didReceive']({threadId:'owner',response:{finishReason:'stop'}});
   assert(notes.length);assert(!JSON.stringify(notes).includes('private'));
   const dev=await claim('build');await receipt('developer',dev,'build1');await ok('done',{id:'build',attempt:dev,evidence:'tested'});

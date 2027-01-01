@@ -31,7 +31,7 @@ test('新线程并发未标记角色经同一计划绑定，回执提示下一�
  const f=await boot(t);await f.begin();
  const a=await Promise.all(['project-manager','qa-delivery'].map(agent_id=>f.before('Task',{...task,agent_id})));
  for(const o of a){assert(!o.cancel);assert.match(o.args?.prompt??'',/^flow-attempt=[a-f0-9-]{36}\nPRIVATE/)}
- for(const [i,o] of a.entries()){const r=await f.after('Task',o.args,{taskId:'agent-'+i,status:'completed',result:'PRIVATE'});assert(r.result.flow?.next);assert.equal(r.result.result,'PRIVATE')}
+ for(const [i,o] of a.entries()){const r=await f.after('Task',o.args,{taskId:'agent-'+i,status:'completed',result:'PRIVATE'});assert(r.result.flow);assert.equal(r.result.flow.next,undefined);assert.equal(r.result.result,'PRIVATE')}
  const b=await f.work('board');assert.equal(b.plans.length,1);assert.equal(b.rows.filter(x=>x.instance?.startsWith('agent-')&&x.kind==='check').length,1);assert.equal(new Set(b.rows.map(x=>x.attempt)).size,b.rows.length);assert(!f.disk().includes('PRIVATE'));
  assert(!(await f.before('Task',task,{threadId:'other',sessionId:'subagent:X'})).args);
 });
@@ -94,7 +94,7 @@ test('复用实例必须用宿主本轮启动窗口与终态快照交叉核对�
 test('三项开发首轮：先读再写时不得绕开统筹，真实成功回执后解锁',async t=>{
  const f=await boot(t);await f.begin('接手当前项目，完成三个小型开发任务并逐项测试交付。');
  const inspect={command:'not-run',description:'inspect'};assert(!(await f.before('Bash',inspect)).cancel);
- const hint=(await f.after('Bash',inspect,{exitCode:0})).result.flow;assert.match(hint.next,/查 board，按 board 处理；无未完成事项即可收尾/);
+ const hint=(await f.after('Bash',inspect,{exitCode:0})).result.flow;assert(hint.ready>0);assert.equal(hint.next,undefined);
  for(const name of ['a.test','b.test','c.test','a','b','c'])assert((await f.before('Write',{file_path:name})).cancel);
  assert.equal((await f.work('board')).dispatchIssue.code,'intake_required');await f.reload();
  assert((await f.before('Edit',{path:'one'})).cancel);assert(!(await f.before('Read',{file_path:'one'})).cancel);
@@ -103,6 +103,13 @@ test('三项开发首轮：先读再写时不得绕开统筹，真实成功回�
  assert((await f.before('Write',{file_path:'one'})).cancel);
  await f.after('TaskOutput',{task_id:'pm-1'},{task_id:'pm-1',status:'completed'});
  assert(!(await f.before('Write',{file_path:'one'})).cancel);
+});
+
+test('普通写入结果不重复追加反馈，任务回执保留简短提示',async t=>{
+ const f=await boot(t);await f.begin();
+ for(const tool of ['Write','Edit'])assert.equal((await f.after(tool,{}, {ok:true})).result.flow,undefined);
+ const pm=await f.before('Task',task),result=await f.after('Task',pm.args,{taskId:'pm',status:'completed'});
+ assert(result.result.flow);assert.equal(result.result.flow.next,undefined);
 });
 test('小修或纯问答不能因为全局安装受到首写限制',async t=>{
  const f=await boot(t);await f.begin('只改一处文案');assert(!(await f.before('Edit',{path:'one'})).cancel);

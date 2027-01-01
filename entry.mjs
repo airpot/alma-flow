@@ -157,7 +157,7 @@ export function createEntry({store,ledger,control,stopped,context}){
     return {interrupted:!!r.interrupted,at:r.at??null,automatic:!!open,next:guide};
   }
   async function feedback(event,out){
-    if(!out||stopped()||!main(event.context)||!['Bash','BashOutput','Task','TaskOutput','Write','Edit'].includes(event.tool))return;
+    if(!out||stopped()||!main(event.context)||!['Bash','BashOutput','Task','TaskOutput'].includes(event.tool))return;
     const id=event.context.threadId;if(skipped.has(id))return;
     const r=await read(id);if(!r||r.paused)return;
     const s=await state(id),entry=await describe(id,s);if(!entry)return;
@@ -166,7 +166,9 @@ export function createEntry({store,ledger,control,stopped,context}){
     const i=s.items.find(x=>attempt?x.attempt===attempt:x.instance&&x.instance===event.args?.task_id);
     const job=s.jobs?.find(j=>j.bashId&&j.bashId===event.args?.bash_id);
     const row=i??job??s.items.find(x=>x.id==='intake'&&x.status==='READY');
-    out.result={...result,flow:{next:entry.next,ready:s.next.filter(n=>n.kind==='ready').length,check:s.next.filter(n=>n.kind==='check').length,...(row?{project:row.project,goal:row.goal,id:row.id,version:row.version,attempt:row.attempt}:{})}};
+    const ready=s.next.filter(n=>n.kind==='ready').length,check=s.next.filter(n=>n.kind==='check').length;
+    if(!ready&&!check&&!['Task','TaskOutput'].includes(event.tool))return;
+    out.result={...result,flow:{ready,check,...(row?{project:row.project,goal:row.goal,id:row.id,version:row.version,attempt:row.attempt}:{})}};
   }
   return {message,prepare,promote,finish,describe,feedback,explicit,dispose(){skipped.clear()}};
 }

@@ -28,7 +28,7 @@ test('review queue survives restart, does not turn successful runs into accepted
  assert(s.reviewQueue.some(x=>x.id==='dev'));assert.equal(s.rows.find(x=>x.id==='dev').status,'RUNNING');assert.equal(s.relay.waitMs,0);
  assert.equal(s.reviewer,'main');assert(s.followUp?.at);assert.equal(s.followUp.promised,true);assert(!f.disk().includes('PRIVATE'));
  await f.stop('我继续跟进');assert((await f.ok('board')).diagnostics.some(x=>(x.code||x.reason||x)==='promise_without_progress'));
- await f.ok('plan',{ids:['dev','other'],terminalIds:['dev','other'],authorization:'fixture'});const result=await f.ok('done',{id:'dev',attempt,evidence:'reviewed'});assert(!result.reviewQueue.some(i=>i.id==='dev'));assert(result.next.some(i=>i.id==='other'&&i.kind==='ready'));
+ await f.ok('plan',{ids:['dev','other'],terminalIds:['dev','other'],authorization:'fixture'});const result=await f.ok('done',{id:'dev',attempt,evidence:'reviewed'});assert(!result.checkIds.includes('dev'));assert(result.readyIds.includes('other'));
 });
 test('multi-stage operations require the matching native receipt and every declared phase',async t=>{
  const f=await setup(t);await f.add('ship','main');const attempt=await f.claim('ship'),k={id:'ship',attempt};await f.ok('start',{...k,instance:owner});
@@ -58,6 +58,6 @@ test('真实工具入口：缺后继禁止完成、明确阻塞进入复查、�
  await f.ok('done',k);const r=await f.ok('board');assert.equal(r.transitions[0].kind,'blocked');assert.equal(r.nextCheckAt,checkAt);
  assert(!(await f.call('close',{evidence:'final'})).ok);
  await f.add('qa','qa-delivery',{depends:['worker']});await f.ok('plan',{ids:['worker','qa'],terminalIds:['qa'],authorization:'local'});
- assert(!(await f.call('claim',{id:'qa'})).ok);const link=await f.ok('route',{...k,decision:'link',sourceId:'qa',authorization:'local'});assert(link.ready.some(x=>x.id==='qa'));
+ assert(!(await f.call('claim',{id:'qa'})).ok);const link=await f.ok('route',{...k,decision:'link',sourceId:'qa',authorization:'local'});assert(link.readyIds.includes('qa'));
  await f.ok('cancel',{id:'qa',reason:'withdrawn'});assert((await f.ok('board')).reviewQueue.some(x=>x.reason==='route_required'));
 });

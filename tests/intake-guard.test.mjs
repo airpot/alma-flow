@@ -17,7 +17,7 @@ async function boot(t){
 test('多项接手须真实派发并成功返回统筹，首次反馈明确指引',async t=>{
  const f=await boot(t);await f.begin('接手当前空白项目，完成三个小型开发任务并逐项测试交付。');
  const info=await f.after('Bash',{command:'pwd'},{exitCode:0});
- assert.match(info.result.flow.next,/查 board.*按.*处理.*无未完成.*收尾/);assert.equal(info.result.flow.next.split('\n').length,1);
+ assert(info.result.flow.ready>0);assert.equal(info.result.flow.next,undefined);
  assert((await f.before('Write')).cancel);assert((await f.before('Edit')).cancel);
  const b=await f.work('board');assert.equal(b.dispatchIssue.code,'intake_required');
  await f.reload();assert((await f.before('Write')).cancel);
